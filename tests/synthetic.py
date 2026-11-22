@@ -1,5 +1,5 @@
 """Invented test articles: rows in the TechCrunch dataset's layout, a themed article stream for
-the topic model, and a stub encoder.
+the topic model, a stream with an injected shift, and a stub encoder.
 
 Every title, text and URL here is made up for tests.
 """
@@ -14,6 +14,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from narrative_drift.ingest import Article
+from narrative_drift.topics.model import PeriodBatch
 
 DATASET_COLUMNS = [
     "url",
@@ -211,3 +212,37 @@ class HashingEncoder:
             vector = sum((self._word(w) for w in words if w), np.zeros(self.dimensions))
             vectors.append(vector / np.linalg.norm(vector))
         return np.array(vectors)
+
+
+SHIFT_THEMES = {
+    "bakery": (0, "bread oven flour bakery crust"),
+    "weather": (1, "umbrella rain cloud"),
+}
+"""Invented themes of the shift stream: an embedding axis and the words of each article."""
+SHIFT_WORDS = ("launch", "orbit", "payload", "rocket", "satellite")
+"""Words the bakery theme takes up once it shifts."""
+SHIFT_DIMENSIONS = 8
+
+
+def shift_stream(
+    periods: int, shift_at: int | None, articles_per_theme: int = 20, seed: int = 3
+) -> list[PeriodBatch]:
+    """Two invented themes per period; from `shift_at` on, the bakery theme moves along a new
+    embedding axis and its articles use `SHIFT_WORDS`. Article IDs are `period * 1000 + n`."""
+    rng = np.random.default_rng(seed)
+    batches = []
+    for period in range(periods):
+        ids, vectors, texts = [], [], []
+        for theme, (axis, words) in SHIFT_THEMES.items():
+            vocabulary = words.split()
+            shifted = theme == "bakery" and shift_at is not None and period >= shift_at
+            for _ in range(articles_per_theme):
+                vector = np.eye(SHIFT_DIMENSIONS)[axis] * 3 + rng.normal(0, 0.05, SHIFT_DIMENSIONS)
+                if shifted:
+                    vector += np.eye(SHIFT_DIMENSIONS)[5] * 0.3
+                    vocabulary = [*SHIFT_WORDS, "bread", "oven"]
+                ids.append(period * 1000 + len(ids))
+                vectors.append(vector)
+                texts.append(" ".join(rng.choice(vocabulary, 4)) + " news market")
+        batches.append(PeriodBatch(ids, np.array(vectors), texts))
+    return batches

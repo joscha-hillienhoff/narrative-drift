@@ -11,8 +11,8 @@ that each user downloads, with a demo mode that needs no API key.
 
 **Status: work in progress.** The repository currently contains the project skeleton (package,
 database schema, CI), article ingestion with cleaning and de-duplication, embeddings, keyword
-extraction and the streaming topic model. Shift detection, the LLM layer, the API and the UI
-follow.
+extraction, the streaming topic model, and shift detection with attribution. The LLM layer, the
+API and the UI follow.
 
 ## Setup
 
@@ -58,8 +58,8 @@ count. Re-running it is safe: articles already in the database count as duplicat
 
 ## Pipeline
 
-After ingestion, three steps turn articles into topics. Each processes only what is missing, commits
-batch by batch and can be interrupted and re-run.
+After ingestion, three steps turn articles into topics and a fourth flags their shifts. Each
+processes only what is missing, commits batch by batch and can be interrupted and re-run.
 
 ```sh
 uv sync --extra embeddings                  # sentence-transformers, needed by `embed` only
@@ -67,6 +67,8 @@ uv run narrative-drift keywords             # spaCy keyword text for every clean
 uv run narrative-drift embed                # sentence embedding per article (pgvector)
 uv run narrative-drift topics run --period week
 uv run narrative-drift topics quality       # cluster-quality table per checkpoint
+uv run narrative-drift signals run          # births, deaths, volume spikes and centroid drift
+uv run narrative-drift signals list --type drift --type volume
 ```
 
 **Keywords.** spaCy (`en_core_web_sm`) tags the title and cleaned body. Multi-word names of
@@ -103,6 +105,27 @@ end. Articles added later to an already processed period are not picked up by th
 to, the outlier share, the silhouette and Davies-Bouldin index of the assigned articles in the
 PCA space, and the adjusted Rand index (ARI) between the previous period's assignments and the
 same articles assigned again by this checkpoint's model.
+
+**Signals.** `signals run --run NAME` reads the topic states of every checkpoint of a topic run
+and flags four kinds of shift per topic. A *birth* is a topic's first period and a *death* the
+period it was retired. A *volume* signal fires when a topic's article count deviates from its
+own previous 7 periods by a z-score of at least 2 and by at least 4 articles. A *drift* signal
+fires when the distance between the topic's centroid now and 7 periods earlier exceeds the
+topic's own earlier distances at that lag by a z-score of at least 2, with at least 3 new
+articles in between. A drift episode that lasts several periods yields one signal from its onset,
+whose last period moves on while the episode lasts. A window with a missing period (no articles
+at all) is skipped rather than stretched.
+
+Each signal is traced back to its causes. Its keywords are those whose c-TF-IDF weight changed
+most between the compared periods (entered, left, rose or fell). Its articles are those assigned
+to the topic in the signal's window, nearest to the topic's centroid or, for a drift, furthest
+along the centroid's movement. Signals, parameters and attribution are stored per checkpoint
+(see [docs/schema.md](docs/schema.md)); re-running processes only new checkpoints, and gives the
+same result as one pass. Parameters are kept per run; `--recompute` replaces a run's signals.
+
+`signals list` prints the signals of a run with their onset, the last period of a drift episode,
+the score, the main keyword changes and the best-ranked article; `--type` restricts the table to
+`birth`, `death`, `volume` or `drift` and can be repeated.
 
 ## Tests
 
