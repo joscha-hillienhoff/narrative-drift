@@ -1,4 +1,3 @@
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,7 +8,6 @@ import sqlalchemy as sa
 from huggingface_hub.errors import GatedRepoError
 from synthetic import write_parquet
 
-from narrative_drift import db
 from narrative_drift.cleaning import clean_text
 from narrative_drift.cli import main
 from narrative_drift.ingest import (
@@ -56,16 +54,6 @@ def test_title_key_ignores_case_punctuation_and_spacing() -> None:
 def test_content_hash_ignores_case_and_whitespace() -> None:
     assert content_hash("Some  invented\ntext") == content_hash("some invented text")
     assert content_hash("Some invented text") != content_hash("Other invented text")
-
-
-@pytest.fixture
-def engine(test_database_url: str) -> Iterator[sa.Engine]:
-    db.downgrade(test_database_url, "base")
-    db.upgrade(test_database_url)
-    engine = sa.create_engine(test_database_url)
-    yield engine
-    engine.dispose()
-    db.downgrade(test_database_url, "base")
 
 
 def _count(engine: sa.Engine) -> int:

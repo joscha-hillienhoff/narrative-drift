@@ -15,6 +15,7 @@ TABLES = {
     "topic_states",
     "shift_signals",
     "llm_calls",
+    "topic_assignments",
 }
 
 
