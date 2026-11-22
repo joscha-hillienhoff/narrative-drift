@@ -13,6 +13,9 @@ from pydantic import ValidationError
 from narrative_drift import __version__, db, embed, keywords
 from narrative_drift.config import Settings
 from narrative_drift.ingest import ingest
+from narrative_drift.signals import store as signal_store
+from narrative_drift.signals.detect import SIGNAL_TYPES, SignalConfig
+from narrative_drift.signals.run import SignalRunError, format_table, run_signals
 from narrative_drift.sources import techcrunch
 from narrative_drift.topics import quality
 from narrative_drift.topics.model import TopicModelConfig
@@ -137,6 +140,33 @@ def build_parser() -> argparse.ArgumentParser:
         "--run", default="default", metavar="NAME", help="run name (default: %(default)s)"
     )
 
+    signals_parser = commands.add_parser("signals", help="detect and list shift signals")
+    signal_commands = signals_parser.add_subparsers(
+        dest="signals_command", required=True, metavar="COMMAND"
+    )
+    signals_run = signal_commands.add_parser(
+        "run", help="detect signals for every checkpoint of a run not yet processed"
+    )
+    signals_run.add_argument(
+        "--run", default="default", metavar="NAME", help="topic run name (default: %(default)s)"
+    )
+    signals_run.add_argument(
+        "--recompute",
+        action="store_true",
+        help="delete the run's signals and detect them again from its first checkpoint",
+    )
+    signals_list = signal_commands.add_parser("list", help="print the signals of a run")
+    signals_list.add_argument(
+        "--run", default="default", metavar="NAME", help="topic run name (default: %(default)s)"
+    )
+    signals_list.add_argument(
+        "--type",
+        dest="types",
+        action="append",
+        choices=SIGNAL_TYPES,
+        help="only signals of this type; repeat for several",
+    )
+
     return parser
 
 
@@ -196,6 +226,25 @@ def _topics(parser: argparse.ArgumentParser, args: argparse.Namespace, settings:
                 parser.exit(1, f"narrative-drift: run {args.run!r} has no checkpoints\n")
             print(quality.format_table(rows))
     except TopicRunError as error:
+        parser.exit(1, f"narrative-drift: {error}\n")
+    finally:
+        engine.dispose()
+
+
+def _signals(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Settings) -> None:
+    engine = sa.create_engine(settings.database_url)
+    try:
+        if args.signals_command == "run":
+            report = run_signals(engine, args.run, SignalConfig(), args.recompute)
+            counts = ", ".join(f"{report.signals[t]} {t}" for t in SIGNAL_TYPES)
+            logger.info("processed %d checkpoints: %s", report.checkpoints, counts)
+        elif args.signals_command == "list":
+            with engine.connect() as conn:
+                if not signal_store.run_checkpoints(conn, args.run):
+                    parser.exit(1, f"narrative-drift: run {args.run!r} has no checkpoints\n")
+                rows = signal_store.list_signals(conn, args.run, args.types)
+            print(format_table(rows))
+    except SignalRunError as error:
         parser.exit(1, f"narrative-drift: {error}\n")
     finally:
         engine.dispose()
@@ -276,4 +325,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         _keywords(args, settings)
     elif args.command == "topics":
         _topics(parser, args, settings)
+    elif args.command == "signals":
+        _signals(parser, args, settings)
     return 0

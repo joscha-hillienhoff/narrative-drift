@@ -16,6 +16,9 @@ TABLES = {
     "shift_signals",
     "llm_calls",
     "topic_assignments",
+    "signal_checkpoints",
+    "shift_signal_articles",
+    "shift_signal_keywords",
 }
 
 
@@ -86,11 +89,30 @@ def test_schema_accepts_a_full_chain_of_rows(engine: sa.Engine, test_database_ur
             ),
             {"id": checkpoint_id},
         )
+        signal_id = conn.execute(
+            sa.text(
+                "INSERT INTO shift_signals "
+                "(checkpoint_id, last_checkpoint_id, topic_id, signal_type, score) "
+                "VALUES (:id, :id, 1, 'birth', 1.0) RETURNING id"
+            ),
+            {"id": checkpoint_id},
+        ).scalar_one()
         conn.execute(
             sa.text(
-                "INSERT INTO shift_signals (checkpoint_id, topic_id, signal_type, score) "
-                "VALUES (:id, 1, 'birth', 1.0)"
+                "INSERT INTO shift_signal_articles (signal_id, article_id, rank, distance) "
+                "VALUES (:signal, :article, 1, 0.5)"
             ),
+            {"signal": signal_id, "article": article_id},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO shift_signal_keywords (signal_id, term, change, weight_after, "
+                "rank_after) VALUES (:signal, 'bread', 'entered', 0.4, 1)"
+            ),
+            {"signal": signal_id},
+        )
+        conn.execute(
+            sa.text("INSERT INTO signal_checkpoints (checkpoint_id, params) VALUES (:id, '{}')"),
             {"id": checkpoint_id},
         )
         conn.execute(
@@ -106,10 +128,16 @@ def test_schema_accepts_a_full_chain_of_rows(engine: sa.Engine, test_database_ur
         ).scalar_one()
         assert distance == pytest.approx(0.0)
 
-        # Deleting a checkpoint removes its topic states and signals.
+        # Deleting a checkpoint removes its topic states and signals with their attribution.
         conn.execute(sa.text("DELETE FROM topic_checkpoints"))
-        assert conn.execute(sa.text("SELECT count(*) FROM shift_signals")).scalar_one() == 0
-        assert conn.execute(sa.text("SELECT count(*) FROM topic_states")).scalar_one() == 0
+        for table in (
+            "topic_states",
+            "shift_signals",
+            "shift_signal_articles",
+            "shift_signal_keywords",
+            "signal_checkpoints",
+        ):
+            assert conn.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
 
 
 def test_unknown_signal_type_is_rejected(engine: sa.Engine, test_database_url: str) -> None:
@@ -125,8 +153,9 @@ def test_unknown_signal_type_is_rejected(engine: sa.Engine, test_database_url: s
             ).scalar_one()
             conn.execute(
                 sa.text(
-                    "INSERT INTO shift_signals (checkpoint_id, topic_id, signal_type, score) "
-                    "VALUES (:id, 1, 'unknown', 1.0)"
+                    "INSERT INTO shift_signals "
+                    "(checkpoint_id, last_checkpoint_id, topic_id, signal_type, score) "
+                    "VALUES (:id, :id, 1, 'unknown', 1.0)"
                 ),
                 {"id": checkpoint_id},
             )

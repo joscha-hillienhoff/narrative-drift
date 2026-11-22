@@ -2,9 +2,9 @@
 
 PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension. The schema is
 managed by Alembic migrations in `src/narrative_drift/migrations/versions/`; the baseline is
-revision `0001`, `0002` adds source metadata to `articles`, and `0003` adds keyword text, topic
-status and macro cluster, and topic assignments. Apply them with
-`narrative-drift db upgrade`.
+revision `0001`, `0002` adds source metadata to `articles`, `0003` adds keyword text, topic
+status and macro cluster, and topic assignments, and `0004` adds shift-signal episodes with
+their attributed articles and keywords. Apply them with `narrative-drift db upgrade`.
 
 | table | one row per | written by |
 |---|---|---|
@@ -13,7 +13,10 @@ status and macro cluster, and topic assignments. Apply them with
 | `topic_checkpoints` | run and period of the streaming topic model | topic model |
 | `topic_states` | topic in a checkpoint | topic model |
 | `topic_assignments` | article in a checkpoint | topic model |
-| `shift_signals` | detected shift for a topic in a checkpoint | shift detection |
+| `signal_checkpoints` | checkpoint processed by shift detection | shift detection |
+| `shift_signals` | detected shift of a topic, from its onset checkpoint | shift detection |
+| `shift_signal_articles` | article attributed to a signal | shift detection |
+| `shift_signal_keywords` | keyword change attributed to a signal | shift detection |
 | `llm_calls` | LLM request | LLM layer (cost ledger) |
 
 ## `articles`
@@ -66,11 +69,47 @@ checkpoint's period. `topic_id` is null for an outlier; `distance` is the distan
 topic centre in the run's PCA space (null while no topic exists). Rows are deleted with their
 checkpoint or article.
 
+## `signal_checkpoints`
+
+One row per checkpoint that shift detection has processed, whether or not it produced a signal.
+`params` holds the detection parameters as JSON; all checkpoints of a run share them. Rows are
+deleted with their checkpoint.
+
 ## `shift_signals`
 
-A signal for one topic at one checkpoint. `signal_type` is one of `birth`, `death`, `volume`,
-`drift`; `score` is the type-specific strength; `attribution` (JSON) records the articles and
-keywords that caused it. Rows are deleted with their checkpoint.
+A shift of one topic (`topic_id`), unique on `(checkpoint_id, topic_id, signal_type)`.
+`signal_type` is one of:
+
+| type | fires when | `score` | `details` |
+|---|---|---|---|
+| `birth` | the topic's first checkpoint | articles in that period | `articles` |
+| `death` | the period the topic was retired | articles over its life | `articles`, `periods` |
+| `volume` | article count against the trailing window | z-score | `articles`, `mean`, `stddev`, `direction` |
+| `drift` | centroid distance at the lag against the topic's earlier distances | z-score | `distance`, `mean`, `stddev`, `articles` |
+
+`checkpoint_id` is the onset. A drift episode that stays above the threshold in consecutive
+periods is one row, and `last_checkpoint_id` is its latest period so far; for every other type it
+equals `checkpoint_id`. `reference_checkpoint_id` is the checkpoint the keywords and centroid are
+compared with: the lag period for a drift, the previous period for a volume signal, the last
+period with articles for a death, and null for a birth. Rows are deleted with their checkpoints.
+
+## `shift_signal_articles`
+
+Primary key `(signal_id, article_id)`: the articles that explain a signal, best first by `rank`.
+Candidates are the articles assigned to the topic in the onset period (birth, volume), in the
+periods after the reference up to the onset (drift), or in the reference period (death).
+`distance` is the distance to the topic's centroid at the onset, in the run's PCA space; a drift
+ranks its articles by `displacement`, their distance along the centroid's movement measured from
+the reference centroid, and every other type by `distance`. Rows are deleted with their signal
+or article.
+
+## `shift_signal_keywords`
+
+Primary key `(signal_id, term)`: the keywords whose c-TF-IDF weight changed most between the
+reference and the onset. `change` is `entered` or `left` (on one side of the topic's keyword
+list only), `rose` or `fell` (on both); `weight_before`/`rank_before` and
+`weight_after`/`rank_after` are null on the side where the term is missing. A birth lists its
+keywords as `entered`, a death its last keywords as `left`. Rows are deleted with their signal.
 
 ## `llm_calls`
 
