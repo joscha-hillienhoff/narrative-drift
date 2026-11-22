@@ -1,0 +1,9 @@
+{
+  "model": "hand-written",
+  "prompt_version": "label-v1",
+  "source": "hand-written",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: flour, bakery, oven, crust, bread, market, news\n\nHeadlines of representative articles:\n- Invented shift story 10\n- Invented shift story 15\n- Invented shift story 1\n- Invented shift story 17\n- Invented shift story 16\n- Invented shift story 8\n- Invented shift story 19\n- Invented shift story 4\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Bakeries and bread\", \"description\": \"Invented coverage of bakeries: their ovens, flour and bread crust, alongside market news.\"}"
+}

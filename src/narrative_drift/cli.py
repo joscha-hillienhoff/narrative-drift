@@ -13,6 +13,10 @@ from pydantic import ValidationError
 from narrative_drift import __version__, db, embed, keywords
 from narrative_drift.config import Settings
 from narrative_drift.ingest import ingest
+from narrative_drift.llm import ledger, providers
+from narrative_drift.llm.calls import CallReport, LLMRunError
+from narrative_drift.llm.interpret import run_interpretations
+from narrative_drift.llm.labels import run_labels
 from narrative_drift.signals import store as signal_store
 from narrative_drift.signals.detect import SIGNAL_TYPES, SignalConfig
 from narrative_drift.signals.run import SignalRunError, format_table, run_signals
@@ -167,7 +171,89 @@ def build_parser() -> argparse.ArgumentParser:
         help="only signals of this type; repeat for several",
     )
 
+    label_parser = commands.add_parser(
+        "label", help="generate missing topic labels of a run with an LLM"
+    )
+    _add_llm_arguments(label_parser)
+    interpret_parser = commands.add_parser(
+        "interpret", help="generate missing shift interpretations of a run with an LLM"
+    )
+    _add_llm_arguments(interpret_parser)
+    interpret_parser.add_argument(
+        "--type",
+        dest="types",
+        action="append",
+        choices=SIGNAL_TYPES,
+        help="only signals of this type; repeat for several (default: all)",
+    )
+
+    llm_parser = commands.add_parser("llm", help="inspect the LLM call ledger")
+    llm_commands = llm_parser.add_subparsers(dest="llm_command", required=True, metavar="COMMAND")
+    llm_commands.add_parser("costs", help="print calls, tokens and cost per provider and model")
+
     return parser
+
+
+def _add_llm_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--run", default="default", metavar="NAME", help="topic run name (default: %(default)s)"
+    )
+    parser.add_argument(
+        "--provider",
+        choices=providers.PROVIDERS,
+        help="LLM backend (default: NARRATIVE_DRIFT_LLM_PROVIDER, else replay)",
+    )
+    parser.add_argument(
+        "--model", help="model name (default: NARRATIVE_DRIFT_LLM_MODEL, else the backend's)"
+    )
+    parser.add_argument(
+        "--record",
+        action="store_true",
+        help="also write every reply to the replay directory (ollama or openrouter only)",
+    )
+    parser.add_argument("--limit", type=_positive_int, metavar="N", help="stop after N requests")
+
+
+def _llm(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Settings) -> None:
+    engine = sa.create_engine(settings.database_url)
+    try:
+        if args.command == "llm":
+            with engine.connect() as conn:
+                print(ledger.format_costs(ledger.cost_summary(conn)))
+            return
+        key = settings.openrouter_api_key
+        provider = providers.make_provider(
+            args.provider or settings.llm_provider,
+            args.model or settings.llm_model,
+            replay_dir=settings.llm_replay_dir,
+            ollama_url=settings.ollama_url,
+            timeout=settings.llm_timeout_seconds,
+            openrouter_api_key=key.get_secret_value() if key else None,
+            record=args.record,
+        )
+        logger.info("provider %s, model %s", provider.name, provider.model)
+        if args.command == "label":
+            report = run_labels(engine, args.run, provider, limit=args.limit)
+            _log_report("labels", report)
+        else:
+            types = args.types or list(SIGNAL_TYPES)
+            report = run_interpretations(engine, args.run, provider, types, limit=args.limit)
+            _log_report("interpretations", report)
+    except (LLMRunError, providers.ProviderConfigError, providers.ProviderUnavailable) as error:
+        parser.exit(1, f"narrative-drift: {error}\n")
+    finally:
+        engine.dispose()
+
+
+def _log_report(what: str, report: CallReport) -> None:
+    logger.info(
+        "%s: %d stored, %d failed, %d already present, %d not eligible",
+        what,
+        report.stored,
+        report.failed,
+        report.existing,
+        report.skipped,
+    )
 
 
 def _embed(args: argparse.Namespace, settings: Settings) -> None:
@@ -327,4 +413,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         _topics(parser, args, settings)
     elif args.command == "signals":
         _signals(parser, args, settings)
+    elif args.command in ("label", "interpret", "llm"):
+        _llm(parser, args, settings)
     return 0

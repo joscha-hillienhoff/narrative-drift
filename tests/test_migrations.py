@@ -19,6 +19,9 @@ TABLES = {
     "signal_checkpoints",
     "shift_signal_articles",
     "shift_signal_keywords",
+    "topic_labels",
+    "shift_interpretations",
+    "shift_interpretation_articles",
 }
 
 

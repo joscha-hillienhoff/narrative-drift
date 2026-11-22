@@ -547,6 +547,7 @@ source = { editable = "." }
 dependencies = [
     { name = "alembic" },
     { name = "en-core-web-sm" },
+    { name = "httpx" },
     { name = "huggingface-hub" },
     { name = "numpy" },
     { name = "pgvector" },
@@ -575,6 +576,7 @@ dev = [
 requires-dist = [
     { name = "alembic", specifier = ">=1.16" },
     { name = "en-core-web-sm", url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "huggingface-hub", specifier = ">=2.4" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "pgvector", specifier = ">=0.4" },

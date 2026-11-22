@@ -3,8 +3,9 @@
 PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension. The schema is
 managed by Alembic migrations in `src/narrative_drift/migrations/versions/`; the baseline is
 revision `0001`, `0002` adds source metadata to `articles`, `0003` adds keyword text, topic
-status and macro cluster, and topic assignments, and `0004` adds shift-signal episodes with
-their attributed articles and keywords. Apply them with `narrative-drift db upgrade`.
+status and macro cluster, and topic assignments, `0004` adds shift-signal episodes with their
+attributed articles and keywords, and `0005` adds topic labels, shift interpretations and the
+ledger's latency and cache hits. Apply them with `narrative-drift db upgrade`.
 
 | table | one row per | written by |
 |---|---|---|
@@ -17,7 +18,10 @@ their attributed articles and keywords. Apply them with `narrative-drift db upgr
 | `shift_signals` | detected shift of a topic, from its onset checkpoint | shift detection |
 | `shift_signal_articles` | article attributed to a signal | shift detection |
 | `shift_signal_keywords` | keyword change attributed to a signal | shift detection |
-| `llm_calls` | LLM request | LLM layer (cost ledger) |
+| `llm_calls` | answered LLM request | LLM layer (cost ledger) |
+| `topic_labels` | label of a topic, from the checkpoint it was generated at | topic labelling |
+| `shift_interpretations` | interpreted shift signal | shift interpretation |
+| `shift_interpretation_articles` | summary of an attributed article in an interpretation | shift interpretation |
 
 ## `articles`
 
@@ -59,8 +63,8 @@ topic the model tracks, including topics without new articles: `article_count` (
 assigned in this period), `centroid` (`vector`, in the run's PCA space), `keywords` (JSON list of
 `{"term", "weight"}`, best first, weighted by c-TF-IDF), `status` (`active`, or `retired` in the
 period the topic faded out; a retired topic has no later rows), `macro_id` (macro cluster within
-this checkpoint, not stable across checkpoints; null when retired) and an optional `label`. Rows
-are deleted with their checkpoint.
+this checkpoint, not stable across checkpoints; null when retired). Rows are deleted with their
+checkpoint. Labels are kept in `topic_labels`.
 
 ## `topic_assignments`
 
@@ -113,5 +117,51 @@ keywords as `entered`, a death its last keywords as `left`. Rows are deleted wit
 
 ## `llm_calls`
 
-Ledger of every LLM request: `provider`, `model`, `prompt_version`, `purpose`, token counts and
-`cost_usd` (zero for local and replayed responses). Token counts and cost must be non-negative.
+Ledger of every LLM request that got an answer, including answers that could not be used:
+`provider` (`replay`, `ollama` or `openrouter`), `model`, `prompt_version`, `purpose`
+(`topic_label` or `interpret_<signal type>`), `input_tokens` and `output_tokens` as reported by
+the backend (as recorded, for a replayed reply), `cost_usd` (zero for replay and Ollama; null
+when a paid backend reported no cost), `latency_ms` and `cache_hit` (true when the reply came
+from a replay file rather than a model). Token counts and cost must be non-negative.
+
+## `topic_labels`
+
+Primary key `(checkpoint_id, topic_id)`: a short `label` (at most 60 characters) and a
+one-sentence `description` of a topic, generated at that checkpoint from `keywords` (JSON list of
+the terms in the prompt) and the titles of its articles nearest the topic's centre. A topic is
+labelled at its first checkpoint with articles and again once its keywords have moved away from
+those of its label; the label in effect at a checkpoint is the topic's latest at or before it.
+`llm_call_id` references the ledger row with the model, prompt version and cost. Rows are
+deleted with their checkpoint.
+
+## `shift_interpretations`
+
+Primary key `signal_id`: the interpretation of a shift signal, generated once. Which text columns
+are set depends on the signal type:
+
+| type | `summary` | `before_summary` | `after_summary` | `classification` |
+|---|---|---|---|---|
+| `birth` | what the new topic covers | | | |
+| `death` | retrospective, without a cause | | | |
+| `volume` | | what the topic usually covers | what this period's articles cover | `volume_change`, `content_shift` or `narrative_shift` |
+| `drift` | | before the shift | after the shift | `content_shift` or `narrative_shift` |
+
+`justification` supports the classification. A `content_shift` is a new event or subject, a
+`narrative_shift` the same subject framed differently, and a `volume_change` more or less
+coverage of the usual subject. The classification is the model's judgement; it is not checked.
+
+The grounding columns are set for birth, volume and drift, whose prompts list keywords and
+articles and ask which articles discuss each keyword. `term_coverage` is the share of keywords
+the model cites for at least one article that occur among the keyword tokens
+(`articles.keyword_text`) of at least one attributed article; it is null when the model cites
+none. `coverage_disagreements` counts the (keyword, article) pairs, out of every keyword crossed
+with every article in the prompt, on which the model and the keyword tokens disagree.
+`low_grounding` is true when `term_coverage` is below 0.8. `grounding` holds the detail as JSON,
+per keyword: `term`, `cited_in` and `found_in` (article IDs). `llm_call_id` references the ledger
+row. Rows are deleted with their signal.
+
+## `shift_interpretation_articles`
+
+Primary key `(signal_id, article_id)`: the model's short `summary` of an attributed article,
+for interpretations whose prompt showed articles. Rows are deleted with their interpretation or
+article.
