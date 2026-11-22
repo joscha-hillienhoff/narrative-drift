@@ -9,8 +9,10 @@ authors = [{ name = "Joscha Hillienhoff" }]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.16",
+    "huggingface-hub>=2.4",
     "pgvector>=0.4",
     "psycopg[binary]>=3.2",
+    "pyarrow>=26",
     "pydantic-settings>=2.10",
     "sqlalchemy>=2.0",
 ]

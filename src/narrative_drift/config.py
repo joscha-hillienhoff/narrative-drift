@@ -15,3 +15,6 @@ class Settings(BaseSettings):
 
     database_url: str
     """SQLAlchemy URL, e.g. `postgresql+psycopg://user:password@localhost:5432/narrative_drift`."""
+
+    techcrunch_revision: str = "f1f4ced345899b75fa9b7dd4ba3b5a351ec6d993"
+    """Commit of the Hugging Face dataset `EhsanShahbazi/techcrunch-articles` to download."""

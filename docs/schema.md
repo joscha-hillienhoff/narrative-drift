@@ -2,7 +2,8 @@
 
 PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension. The schema is
 managed by Alembic migrations in `src/narrative_drift/migrations/versions/`; the baseline is
-revision `0001`. Apply it with `narrative-drift db upgrade`.
+revision `0001`, and `0002` adds source metadata to `articles`. Apply them with
+`narrative-drift db upgrade`.
 
 | table | one row per | written by |
 |---|---|---|
@@ -21,7 +22,11 @@ revision `0001`. Apply it with `narrative-drift db upgrade`.
 | `source` | text | dataset or feed the article came from |
 | `url` | text | unique; canonical article URL |
 | `title` | text | |
+| `title_key` | text | indexed; title case-folded with punctuation removed, used for de-duplication |
+| `description` | text, nullable | summary supplied by the source |
 | `published_at` | timestamptz | indexed; drives period slicing |
+| `categories` | text[] | as supplied by the source; empty when unknown |
+| `keywords` | text[] | tags supplied by the source, not the model's extracted keywords |
 | `body` | text | text as ingested |
 | `clean_text` | text, nullable | body after cleaning; null until the cleaning step ran |
 | `content_hash` | text | indexed; hash of the normalised text, used for de-duplication |

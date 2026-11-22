@@ -57,9 +57,11 @@ def test_schema_accepts_a_full_chain_of_rows(engine: sa.Engine, test_database_ur
     with engine.begin() as conn:
         article_id = conn.execute(
             sa.text(
-                "INSERT INTO articles (source, url, title, published_at, body, content_hash) "
+                "INSERT INTO articles "
+                "(source, url, title, title_key, published_at, body, content_hash) "
                 "VALUES ('synthetic', 'https://example.org/a/1', 'Synthetic title', "
-                "'2026-01-05T09:00:00Z', 'Synthetic body.', 'hash-1') RETURNING id"
+                "'synthetic title', '2026-01-05T09:00:00Z', 'Synthetic body.', 'hash-1') "
+                "RETURNING id"
             )
         ).scalar_one()
         conn.execute(
