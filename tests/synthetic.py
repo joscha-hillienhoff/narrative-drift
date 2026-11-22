@@ -1,12 +1,19 @@
-"""Invented articles in the column layout of the TechCrunch dataset, written to Parquet on demand.
+"""Invented test articles: rows in the TechCrunch dataset's layout, a themed article stream for
+the topic model, and a stub encoder.
 
 Every title, text and URL here is made up for tests.
 """
 
+import hashlib
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+from narrative_drift.ingest import Article
 
 DATASET_COLUMNS = [
     "url",
@@ -135,3 +142,72 @@ def write_parquet(path: Path, rows: list[dict[str, str | None]] = ROWS) -> Path:
     schema = pa.schema([(name, pa.large_string()) for name in DATASET_COLUMNS])
     pq.write_table(pa.Table.from_pylist(rows, schema=schema), path)
     return path
+
+
+THEMES = {
+    "bakery": ("bread", "oven", "flour", "bakery", "orbit"),
+    "umbrella": ("umbrella", "rain", "forecast", "cloud", "weather"),
+    "garden": ("robot", "garden", "soil", "seed", "harvest"),
+}
+"""Invented news themes; each article draws its nouns from one of them."""
+
+# Articles per theme in each week from Monday 2024-01-01: the bakery theme ends after three
+# weeks, the garden theme starts in the fourth.
+THEME_SCHEDULE = [
+    {"bakery": 15, "umbrella": 15},
+    {"bakery": 15, "umbrella": 15},
+    {"bakery": 15, "umbrella": 15},
+    {"umbrella": 10, "garden": 20},
+    {"umbrella": 10, "garden": 20},
+    {"umbrella": 10, "garden": 20},
+    {"garden": 25},
+    {"garden": 25},
+]
+FIRST_WEEK = datetime(2024, 1, 1, tzinfo=UTC)
+
+
+def theme_articles(schedule: list[dict[str, int]] = THEME_SCHEDULE, seed: int = 7) -> list[Article]:
+    """Invented articles following `schedule`, in publication order."""
+    rng = np.random.default_rng(seed)
+    articles = []
+    for week, counts in enumerate(schedule):
+        for theme, count in counts.items():
+            for _ in range(count):
+                n = len(articles)
+                a, b, c, d = rng.choice(THEMES[theme], 4, replace=False)
+                articles.append(
+                    Article(
+                        source="synthetic",
+                        url=f"https://news.example/{theme}/{n}",
+                        title=f"Invented {theme} story {n}",
+                        published_at=FIRST_WEEK
+                        + timedelta(weeks=week, minutes=int(rng.integers(0, 7 * 24 * 60))),
+                        body=f"The {a} and the {b} drew attention. Observers compared the {c} "
+                        f"with the {d}. The market noticed. Story number {n}.",
+                    )
+                )
+    return sorted(articles, key=lambda article: article.published_at)
+
+
+class HashingEncoder:
+    """Stub sentence encoder: the normalised sum of a fixed random vector per word.
+
+    Texts that share words get similar vectors, without any model download.
+    """
+
+    def __init__(self, dimensions: int = 16) -> None:
+        self.dimensions = dimensions
+        self.calls: list[int] = []
+
+    def _word(self, word: str) -> np.ndarray:
+        seed = int.from_bytes(hashlib.sha256(word.encode()).digest()[:8], "big")
+        return np.random.default_rng(seed).normal(size=self.dimensions)
+
+    def encode(self, texts: Sequence[str]) -> np.ndarray:
+        self.calls.append(len(texts))
+        vectors = []
+        for text in texts:
+            words = [w.strip(".,").lower() for w in text.split()]
+            vector = sum((self._word(w) for w in words if w), np.zeros(self.dimensions))
+            vectors.append(vector / np.linalg.norm(vector))
+        return np.array(vectors)

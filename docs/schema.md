@@ -2,7 +2,8 @@
 
 PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension. The schema is
 managed by Alembic migrations in `src/narrative_drift/migrations/versions/`; the baseline is
-revision `0001`, and `0002` adds source metadata to `articles`. Apply them with
+revision `0001`, `0002` adds source metadata to `articles`, and `0003` adds keyword text, topic
+status and macro cluster, and topic assignments. Apply them with
 `narrative-drift db upgrade`.
 
 | table | one row per | written by |
@@ -11,6 +12,7 @@ revision `0001`, and `0002` adds source metadata to `articles`. Apply them with
 | `article_embeddings` | article and embedding model | embedding step |
 | `topic_checkpoints` | run and period of the streaming topic model | topic model |
 | `topic_states` | topic in a checkpoint | topic model |
+| `topic_assignments` | article in a checkpoint | topic model |
 | `shift_signals` | detected shift for a topic in a checkpoint | shift detection |
 | `llm_calls` | LLM request | LLM layer (cost ledger) |
 
@@ -30,6 +32,7 @@ revision `0001`, and `0002` adds source metadata to `articles`. Apply them with
 | `body` | text | text as ingested |
 | `clean_text` | text, nullable | body after cleaning; null until the cleaning step ran |
 | `content_hash` | text | indexed; hash of the normalised text, used for de-duplication |
+| `keyword_text` | text, nullable | space-separated keyword tokens; null until the keyword step ran |
 | `created_at` | timestamptz | insertion time |
 
 ## `article_embeddings`
@@ -42,14 +45,26 @@ Rows are deleted with their article.
 ## `topic_checkpoints`
 
 One row per processed period of a named run (`run_name`), unique on `(run_name, period_end)`.
-`params` holds the run configuration as JSON; `model_state` is the serialised streaming model, so
-a run can resume from its last checkpoint.
+`params` holds the run configuration as JSON (period, embedding model, model parameters);
+`model_state` is the pickled streaming model as of the end of the period, so a run can resume
+from its last checkpoint. Periods without articles get no checkpoint.
 
 ## `topic_states`
 
-Primary key `(checkpoint_id, topic_id)`. Holds the per-topic snapshot at a checkpoint: article
-count, centroid (`vector`), weighted keywords (JSON list) and an optional label. Rows are deleted
-with their checkpoint.
+Primary key `(checkpoint_id, topic_id)`. Holds the per-topic snapshot at a checkpoint for every
+topic the model tracks, including topics without new articles: `article_count` (articles
+assigned in this period), `centroid` (`vector`, in the run's PCA space), `keywords` (JSON list of
+`{"term", "weight"}`, best first, weighted by c-TF-IDF), `status` (`active`, or `retired` in the
+period the topic faded out; a retired topic has no later rows), `macro_id` (macro cluster within
+this checkpoint, not stable across checkpoints; null when retired) and an optional `label`. Rows
+are deleted with their checkpoint.
+
+## `topic_assignments`
+
+Primary key `(checkpoint_id, article_id)`: the topic of each article processed in the
+checkpoint's period. `topic_id` is null for an outlier; `distance` is the distance to the nearest
+topic centre in the run's PCA space (null while no topic exists). Rows are deleted with their
+checkpoint or article.
 
 ## `shift_signals`
 

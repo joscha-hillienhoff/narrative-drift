@@ -10,10 +10,14 @@ import sqlalchemy as sa
 from huggingface_hub.errors import GatedRepoError
 from pydantic import ValidationError
 
-from narrative_drift import __version__, db
+from narrative_drift import __version__, db, embed, keywords
 from narrative_drift.config import Settings
 from narrative_drift.ingest import ingest
 from narrative_drift.sources import techcrunch
+from narrative_drift.topics import quality
+from narrative_drift.topics.model import TopicModelConfig
+from narrative_drift.topics.periods import Period
+from narrative_drift.topics.run import TopicRunError, run_topics
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +77,128 @@ def build_parser() -> argparse.ArgumentParser:
         help="read the dataset's Parquet files from DIR instead of downloading them",
     )
 
+    embed_parser = commands.add_parser(
+        "embed", help="compute sentence embeddings for articles without one"
+    )
+    embed_parser.add_argument(
+        "--batch-size",
+        type=_positive_int,
+        default=embed.BATCH_SIZE,
+        metavar="N",
+        help="articles per batch and commit (default: %(default)s)",
+    )
+    embed_parser.add_argument("--limit", type=_positive_int, metavar="N", help="stop after N")
+
+    keywords_parser = commands.add_parser(
+        "keywords", help="extract keyword text for articles without one"
+    )
+    keywords_parser.add_argument(
+        "--batch-size",
+        type=_positive_int,
+        default=keywords.BATCH_SIZE,
+        metavar="N",
+        help="articles per batch and commit (default: %(default)s)",
+    )
+    keywords_parser.add_argument("--limit", type=_positive_int, metavar="N", help="stop after N")
+
+    topics_parser = commands.add_parser("topics", help="run and inspect the streaming topic model")
+    topic_commands = topics_parser.add_subparsers(
+        dest="topics_command", required=True, metavar="COMMAND"
+    )
+    topics_run = topic_commands.add_parser(
+        "run", help="process complete periods, resuming from the run's latest checkpoint"
+    )
+    topics_run.add_argument(
+        "--run", default="default", metavar="NAME", help="run name (default: %(default)s)"
+    )
+    topics_run.add_argument(
+        "--period",
+        type=Period,
+        choices=list(Period),
+        default=Period.WEEK,
+        help="period length (default: %(default)s)",
+    )
+    topics_run.add_argument(
+        "--since",
+        type=date.fromisoformat,
+        metavar="YYYY-MM-DD",
+        help="first day of a new run (default: the first day with prepared articles)",
+    )
+    topics_run.add_argument(
+        "--until",
+        type=date.fromisoformat,
+        metavar="YYYY-MM-DD",
+        help="last day, inclusive (default: the last day with prepared articles)",
+    )
+    topics_quality = topic_commands.add_parser(
+        "quality", help="print cluster-quality metrics for every checkpoint of a run"
+    )
+    topics_quality.add_argument(
+        "--run", default="default", metavar="NAME", help="run name (default: %(default)s)"
+    )
+
     return parser
+
+
+def _embed(args: argparse.Namespace, settings: Settings) -> None:
+    revision = embed.resolve_revision(settings.embedding_model, settings.embedding_revision)
+    encoder = embed.SentenceTransformerEncoder(
+        settings.embedding_model, revision, settings.embedding_max_tokens
+    )
+    engine = sa.create_engine(settings.database_url)
+    done = 0
+    try:
+        for done in embed.embed_articles(
+            engine, encoder, settings.embedding_model, args.batch_size, args.limit
+        ):
+            logger.info("embedded %d articles", done)
+    finally:
+        engine.dispose()
+    logger.info("done: %d articles embedded with %s", done, settings.embedding_model)
+
+
+def _keywords(args: argparse.Namespace, settings: Settings) -> None:
+    engine = sa.create_engine(settings.database_url)
+    done = 0
+    try:
+        for done in keywords.extract_keywords(engine, args.batch_size, args.limit):
+            logger.info("extracted keywords for %d articles", done)
+    finally:
+        engine.dispose()
+    logger.info("done: keyword text for %d articles", done)
+
+
+def _topics(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Settings) -> None:
+    engine = sa.create_engine(settings.database_url)
+    try:
+        if args.topics_command == "run":
+            if args.since and args.until and args.since > args.until:
+                parser.error("--since must not be after --until")
+            report = run_topics(
+                engine,
+                args.run,
+                args.period,
+                settings.embedding_model,
+                TopicModelConfig(),
+                args.since,
+                args.until,
+            )
+            logger.info(
+                "processed %d periods (%d empty skipped): %d articles, %d outliers",
+                report.periods,
+                report.empty_periods,
+                report.articles,
+                report.outliers,
+            )
+        elif args.topics_command == "quality":
+            rows = quality.run_quality(engine, args.run)
+            if not rows:
+                parser.exit(1, f"narrative-drift: run {args.run!r} has no checkpoints\n")
+            print(quality.format_table(rows))
+    except TopicRunError as error:
+        parser.exit(1, f"narrative-drift: {error}\n")
+    finally:
+        engine.dispose()
 
 
 def _ingest_techcrunch(
@@ -142,4 +267,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             db.downgrade(settings.database_url, args.revision)
     elif args.command == "ingest" and args.source == "techcrunch":
         _ingest_techcrunch(parser, args, settings)
+    elif args.command == "embed":
+        try:
+            _embed(args, settings)
+        except embed.EmbeddingSetupError as error:
+            parser.exit(1, f"narrative-drift: {error}\n")
+    elif args.command == "keywords":
+        _keywords(args, settings)
+    elif args.command == "topics":
+        _topics(parser, args, settings)
     return 0
