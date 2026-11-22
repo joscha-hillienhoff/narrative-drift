@@ -1,0 +1,42 @@
+[project]
+name = "narrative-drift"
+version = "0.1.0"
+description = "Streaming topic model and narrative-shift detection for news article streams."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Joscha Hillienhoff" }]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic>=1.16",
+    "pgvector>=0.4",
+    "psycopg[binary]>=3.2",
+    "pydantic-settings>=2.10",
+    "sqlalchemy>=2.0",
+]
+
+[project.scripts]
+narrative-drift = "narrative_drift.cli:main"
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.2",
+    "pytest>=8.4",
+    "ruff>=0.12",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = ["db: needs a PostgreSQL database with pgvector (NARRATIVE_DRIFT_DATABASE_URL)"]
