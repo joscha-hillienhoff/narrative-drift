@@ -61,8 +61,12 @@ class Vocabulary:
         return sparse.csr_matrix(matrix.multiply(1.0 / norms[:, None]))
 
     def expand(self, document_frequencies: dict[str, int], n_documents: int) -> list[str]:
-        """Append unknown terms with the smoothed IDF of their document frequency so far."""
-        added = [term for term in document_frequencies if term not in self.index]
+        """Append unknown terms with the smoothed IDF of their document frequency so far.
+
+        Terms are appended in sorted order: the caller's counts are collected from sets, whose
+        order differs between processes, and a term's index breaks ties in the keyword ranking.
+        """
+        added = sorted(term for term in document_frequencies if term not in self.index)
         for term in added:
             self.index[term] = len(self.terms)
             self.terms.append(term)

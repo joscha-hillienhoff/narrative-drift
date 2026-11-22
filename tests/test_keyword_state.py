@@ -53,6 +53,15 @@ def test_expansion_appends_terms_and_keeps_existing_indices() -> None:
     assert vocabulary.transform(["yeast"]).toarray()[0, -1] == pytest.approx(1.0)
 
 
+def test_expansion_order_does_not_depend_on_the_order_of_the_counts() -> None:
+    orders = []
+    for counts in ({"yeast": 2, "crust": 2, "dough": 2}, {"dough": 2, "yeast": 2, "crust": 2}):
+        vocabulary = Vocabulary(BAKERY, min_df=1, max_df=1.0)
+        assert vocabulary.expand(counts, n_documents=4) == ["crust", "dough", "yeast"]
+        orders.append(vocabulary.terms)
+    assert orders[0] == orders[1]
+
+
 def test_pad_columns() -> None:
     vectors = {1: sparse.csr_matrix([[1.0, 2.0]])}
     pad_columns(vectors, 4)
