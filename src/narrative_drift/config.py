@@ -1,10 +1,10 @@
 """Runtime settings, read from environment variables and an optional `.env` file."""
 
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -50,3 +50,14 @@ class Settings(BaseSettings):
         default=None, validation_alias="OPENROUTER_API_KEY"
     )
     """Read from `OPENROUTER_API_KEY`, without the package prefix."""
+
+    api_cors_origins: Annotated[list[str], NoDecode] = []
+    """Origins allowed to call the read API from a browser, comma-separated in the environment
+    (`*` allows any). Empty, the API sends no CORS headers."""
+
+    @field_validator("api_cors_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [origin.strip() for origin in value.split(",") if origin.strip()]
+        return value

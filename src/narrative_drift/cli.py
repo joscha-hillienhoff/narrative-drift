@@ -36,6 +36,13 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _port(value: str) -> int:
+    number = int(value)
+    if not 0 < number < 65536:
+        raise argparse.ArgumentTypeError("must be between 1 and 65535")
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="narrative-drift",
@@ -191,6 +198,14 @@ def build_parser() -> argparse.ArgumentParser:
     llm_commands = llm_parser.add_subparsers(dest="llm_command", required=True, metavar="COMMAND")
     llm_commands.add_parser("costs", help="print calls, tokens and cost per provider and model")
 
+    serve_parser = commands.add_parser("serve", help="serve the read-only HTTP API")
+    serve_parser.add_argument(
+        "--host", default="127.0.0.1", help="address to listen on (default: %(default)s)"
+    )
+    serve_parser.add_argument(
+        "--port", type=_port, default=8000, help="port to listen on (default: %(default)s)"
+    )
+
     return parser
 
 
@@ -336,6 +351,24 @@ def _signals(parser: argparse.ArgumentParser, args: argparse.Namespace, settings
         engine.dispose()
 
 
+def _serve(args: argparse.Namespace, settings: Settings) -> None:
+    # Imported here: the other commands do not need the web stack.
+    import uvicorn
+
+    from narrative_drift.api.app import create_app
+
+    engine = sa.create_engine(settings.database_url, pool_pre_ping=True)
+    try:
+        uvicorn.run(
+            create_app(engine, settings.api_cors_origins),
+            host=args.host,
+            port=args.port,
+            log_level="info",
+        )
+    finally:
+        engine.dispose()
+
+
 def _ingest_techcrunch(
     parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Settings
 ) -> None:
@@ -415,4 +448,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         _signals(parser, args, settings)
     elif args.command in ("label", "interpret", "llm"):
         _llm(parser, args, settings)
+    elif args.command == "serve":
+        _serve(args, settings)
     return 0

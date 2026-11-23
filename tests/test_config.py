@@ -35,3 +35,12 @@ def test_environment_overrides_dotenv(monkeypatch: pytest.MonkeyPatch, tmp_path:
 def test_missing_database_url_is_an_error() -> None:
     with pytest.raises(ValidationError, match="database_url"):
         Settings()
+
+
+def test_cors_origins_default_to_none_and_split_on_commas(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NARRATIVE_DRIFT_DATABASE_URL", URL)
+    assert Settings().api_cors_origins == []
+    monkeypatch.setenv(
+        "NARRATIVE_DRIFT_API_CORS_ORIGINS", "http://localhost:5173, https://ui.example ,"
+    )
+    assert Settings().api_cors_origins == ["http://localhost:5173", "https://ui.example"]
