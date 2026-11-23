@@ -1,5 +1,9 @@
 """Runtime settings, read from environment variables and an optional `.env` file."""
 
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,3 +31,22 @@ class Settings(BaseSettings):
 
     embedding_max_tokens: int = 512
     """Input tokens per article; the rest of a long article is cut off."""
+
+    llm_provider: Literal["replay", "ollama", "openrouter"] = "replay"
+    """Backend of `label` and `interpret`. `openrouter` is paid and needs `llm_model` and
+    `OPENROUTER_API_KEY`."""
+
+    llm_model: str | None = None
+    """Model name; defaults to `hand-written` for replay and `llama3.2:3b` for Ollama."""
+
+    llm_replay_dir: Path = Path("llm-replay")
+    """Directory of recorded replies, read by `replay` and written by `--record`."""
+
+    ollama_url: str = "http://localhost:11434"
+
+    llm_timeout_seconds: float = 120.0
+
+    openrouter_api_key: SecretStr | None = Field(
+        default=None, validation_alias="OPENROUTER_API_KEY"
+    )
+    """Read from `OPENROUTER_API_KEY`, without the package prefix."""
