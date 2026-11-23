@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: chip, capacity, halcyra_semiconductor, fab, foundry, supply, process, demand, bottleneck, output, packaging, node, number, agreement, custom\n\nHeadlines of representative articles:\n- Halcyra Semiconductor raises foundry capacity by 13% at its Port Alder fab\n- Halcyra Semiconductor raises foundry capacity by 26% at its Riverton fab\n- Halcyra moves its 2-nanometer process into production at 32% yield\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Halcyra Foundry Capacity Expansion\", \"description\": \"Halcyra Semiconductor raises foundry capacity at its fabs and moves its 2-nanometer process into production.\"}"
+}

@@ -1,21 +1,115 @@
 # narrative-drift
 
-narrative-drift watches a stream of tech-news articles and flags when the story changes. It
+narrative-drift watches a stream of tech-news articles and tells you when the story changes. It
 clusters articles into topics as they arrive (DenStream on sentence embeddings, c-TF-IDF
 keywords), tracks each topic's volume, vocabulary and semantic centroid, and flags births,
 deaths, volume spikes and centroid drift. Each flag is traced back to the articles and keywords
-that caused it. An optional LLM layer turns a flagged shift into a short before/after
-explanation, checks that the cited terms really appear in the attributed articles, and records
-the token cost of every call. It is designed to run end to end on a public TechCrunch dataset
-that each user downloads, with a demo mode that needs no API key.
+that caused it. An optional LLM layer turns each flagged shift into a short before/after
+explanation, checks that the terms it cites really appear in the attributed articles, and
+records the token cost of every call. It runs on a public TechCrunch dataset that each user
+downloads, and `make demo` runs the whole pipeline offline on a small synthetic corpus, with no
+download and no API key.
 
-**Status: work in progress.** The repository currently contains the project skeleton (package,
-database schema, CI), article ingestion with cleaning and de-duplication, embeddings, keyword
-extraction, the streaming topic model, shift detection with attribution, the LLM layer
-(topic labels and shift interpretations), a read-only HTTP API and a web UI. The evaluation and
-a self-contained demo follow.
+## Results
 
-## Setup
+The demo corpus is synthetic: 4,025 invented articles about invented companies, in ten themes
+over 65 weeks, with six shifts injected at known dates (see [Demo](#demo)). The full report is
+[eval/demo/report.md](eval/demo/report.md).
+
+| | demo corpus |
+|---|---:|
+| injected events detected within 0 to +7 days | **5 of 6**, all in the week of the event |
+| signals per topic-month (births, deaths, volume, drift) | 0.124, 0.055, 0.015, 0.007 |
+| silhouette / Davies-Bouldin, mean per checkpoint | 0.29 / 0.45 |
+| ARI against the previous checkpoint, mean | 0.90 |
+| outlier share | 28% |
+| keyword coherence (NPMI of the top 10 keywords), mean | 0.76 |
+| term coverage of the interpretations, mean | 1.00 (57 interpretations) |
+
+![Known-event recall by lag on the demo corpus](eval/demo/figures/recall_by_lag.png)
+
+Every abrupt change was detected, but as the *birth* of a new topic in the week it happened,
+not as drift of the topic that covered the company before: articles about a recall or a
+bankruptcy are far enough from the earlier coverage to start their own cluster. Drift and volume
+signals fire on slower changes elsewhere in the stream. The one miss is a company whose
+coverage simply stops: its topics are retired only once their weight has faded, four weeks and
+more later, which the recall curve shows. Because the corpus was built to contain these shifts,
+the numbers are a check that the pipeline works end to end, not a benchmark.
+
+On the real data the same report is produced by `narrative-drift eval report` against the 17
+public events (and two negative controls) in [eval/events.yaml](eval/events.yaml); see
+[Evaluation](#evaluation). No result on the TechCrunch slice is included in this repository yet.
+
+![Timeline of the demo corpus with shift markers](docs/screenshots/timeline.png)
+
+| Shift detail | Topics |
+|---|---|
+| ![A birth signal with its keywords, articles and interpretation](docs/screenshots/shift.png) | ![The topics of the demo run with their labels](docs/screenshots/topics.png) |
+
+## How it works
+
+```mermaid
+flowchart LR
+    hf[(TechCrunch dataset<br/>downloaded by each user)] --> ingest
+    demo[(synthetic demo corpus<br/>with embeddings)] --> ingest
+    ingest[ingest and clean] --> kw[keywords<br/>spaCy]
+    ingest --> emb[embeddings<br/>sentence-transformers]
+    kw --> topics
+    emb --> topics[streaming topic model<br/>DenStream + c-TF-IDF,<br/>one checkpoint per period]
+    topics --> signals[shift signals<br/>birth, death, volume, drift<br/>+ article and keyword attribution]
+    signals --> llm[LLM layer, optional<br/>labels and interpretations,<br/>grounding check, cost ledger]
+    topics --> db[(PostgreSQL<br/>+ pgvector)]
+    signals --> db
+    llm --> db
+    db --> api[read-only API<br/>FastAPI]
+    api --> ui[web UI<br/>React]
+    db --> eval[evaluation<br/>event recall, cluster quality,<br/>labelled sample]
+```
+
+Each step reads its input from the database and writes its output back, processes only what is
+missing, and can be interrupted and re-run. The topic model processes the stream one period at
+a time and stores a checkpoint per period, so the signals of a period depend only on the
+articles up to its end.
+
+## Demo
+
+`make demo` needs Docker and nothing else:
+
+```sh
+make demo          # builds the image, runs the pipeline, serves http://127.0.0.1:8000/ui/
+make demo-down     # removes the demo's containers and database
+```
+
+It starts a throwaway database next to the app image ([demo/compose.yaml](demo/compose.yaml)),
+then `narrative-drift demo` loads the corpus and runs every step: keywords, the weekly topic
+model, signals, topic labels and interpretations. It takes about a minute after the image is
+built; the API and the UI are then served on port 8000 (`DEMO_PORT` changes it). The same
+command runs against any database without Docker: `uv run narrative-drift demo`.
+
+The corpus in [demo/](demo/) is generated by [demo/build_fixture.py](demo/build_fixture.py):
+template sentences about invented companies, products and places, ten themes with a weekly
+article rate each, and a few one-off articles. Six shifts are injected after the topic model's
+warm-up and listed in [demo/events.yaml](demo/events.yaml): a one-week burst of recall coverage,
+a company's coverage turning from launches to lawsuits, a new company appearing, a company's
+coverage stopping, an exchange collapsing into bankruptcy, and a one-week outage. The articles
+were embedded once with `BAAI/bge-small-en-v1.5` at its pinned revision, and the embeddings are
+stored with the text, so the demo loads no model.
+
+The demo's labels and interpretations are replayed from [demo/llm-replay](demo/llm-replay)
+through the `replay` provider: replies written once for the prompts this corpus produces, under
+the model name `demo-fixture`. No model runs during the demo and nothing is billed; the ledger
+records every call at zero tokens and zero cost. The topic model and the prompts are
+deterministic, so the same prompts, and with them the recorded replies, come out on every
+machine; a prompt without a reply would be logged and skipped.
+
+The demo's evaluation report is regenerated with:
+
+```sh
+uv run narrative-drift eval report --run demo --events demo/events.yaml \
+  --labels eval/demo/labels --out eval/demo
+```
+
+## Running on the TechCrunch dataset
 
 Requirements: [uv](https://docs.astral.sh/uv/) and Docker with Compose.
 
@@ -28,9 +122,27 @@ uv run narrative-drift db upgrade
 
 `docker compose` starts PostgreSQL with pgvector on `127.0.0.1:5432`. The package reads its
 settings from environment variables prefixed `NARRATIVE_DRIFT_` or from `.env`; see
-`.env.example`. The schema is described in [docs/schema.md](docs/schema.md).
+[Configuration](#configuration). The schema is described in [docs/schema.md](docs/schema.md).
 
-## Data
+The whole run on the default slice (2022-01-01 to 2026-02-15), with the small embedding model on
+a CPU:
+
+```sh
+uv run hf auth login                        # once, after requesting access to the dataset
+uv sync --extra embeddings
+export NARRATIVE_DRIFT_EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
+uv run narrative-drift ingest techcrunch
+uv run narrative-drift keywords
+uv run narrative-drift embed
+uv run narrative-drift topics run --period week
+uv run narrative-drift signals run
+uv run narrative-drift eval report          # eval/report/report.md and figures
+uv run narrative-drift serve                # API, and the UI once it is built (see Web UI)
+```
+
+The sections below describe each step.
+
+### Data
 
 The primary corpus is the Hugging Face dataset
 [`EhsanShahbazi/techcrunch-articles`](https://huggingface.co/datasets/EhsanShahbazi/techcrunch-articles):
@@ -57,7 +169,7 @@ title, body or readable publication time are skipped, and so are duplicates of a
 kept, by canonical URL, normalised title or hash of the cleaned text. The command reports each
 count. Re-running it is safe: articles already in the database count as duplicates.
 
-## Pipeline
+### Pipeline
 
 After ingestion, three steps turn articles into topics and a fourth flags their shifts. Each
 processes only what is missing, commits batch by batch and can be interrupted and re-run.
@@ -158,8 +270,10 @@ whose reply cannot be used, is a row in the cost ledger with its provider, model
 tokens, cost, latency and whether it was replayed. `llm costs` sums the ledger per provider,
 model and purpose.
 
-**LLM providers.** `--provider` and `--model` (or `NARRATIVE_DRIFT_LLM_PROVIDER` and
-`NARRATIVE_DRIFT_LLM_MODEL`) choose the backend:
+### LLM providers
+
+`--provider` and `--model` (or `NARRATIVE_DRIFT_LLM_PROVIDER` and `NARRATIVE_DRIFT_LLM_MODEL`)
+choose the backend of `label` and `interpret`. No step calls a paid service by default:
 
 | provider | what it does | cost |
 |---|---|---|
@@ -187,6 +301,31 @@ uv run narrative-drift interpret --provider openrouter --model openai/gpt-4o-min
 same prompts can later be replayed at no cost. Recorded replies contain the prompts, and with them
 article text, so the default directory `llm-replay/` is excluded from Git; keep recordings of
 copyrighted articles out of the repository.
+
+## Configuration
+
+Settings are environment variables, read from `.env` too ([.env.example](.env.example) lists
+them); the model parameters of a run are stored with its checkpoints.
+
+| variable | default | used by |
+|---|---|---|
+| `NARRATIVE_DRIFT_DATABASE_URL` | (required) | every command; a SQLAlchemy URL with the `psycopg` driver |
+| `NARRATIVE_DRIFT_TECHCRUNCH_REVISION` | a pinned commit | `ingest techcrunch` |
+| `NARRATIVE_DRIFT_EMBEDDING_MODEL` | `BAAI/bge-m3` | `embed`, `topics run`; `BAAI/bge-small-en-v1.5` is the fast choice on a CPU |
+| `NARRATIVE_DRIFT_EMBEDDING_REVISION` | the pinned commit of a known model | `embed` |
+| `NARRATIVE_DRIFT_EMBEDDING_MAX_TOKENS` | `512` | `embed` |
+| `NARRATIVE_DRIFT_LLM_PROVIDER`, `NARRATIVE_DRIFT_LLM_MODEL` | `replay`, the provider's default | `label`, `interpret` |
+| `NARRATIVE_DRIFT_LLM_REPLAY_DIR` | `llm-replay` | the `replay` provider and `--record` |
+| `NARRATIVE_DRIFT_OLLAMA_URL` | `http://localhost:11434` | the `ollama` provider |
+| `OPENROUTER_API_KEY` | (unset) | the paid `openrouter` provider |
+| `NARRATIVE_DRIFT_API_CORS_ORIGINS` | (none) | `serve` |
+| `NARRATIVE_DRIFT_UI_DIR` | `web/dist` | `serve` |
+| `HF_TOKEN` | (unset) | `ingest techcrunch`, instead of `hf auth login` |
+
+The thresholds of the topic model (`TopicModelConfig` in
+[topics/model.py](src/narrative_drift/topics/model.py)) and of shift detection (`SignalConfig` in
+[signals/detect.py](src/narrative_drift/signals/detect.py)) are code defaults, stored with each
+run so its results stay traceable.
 
 ## API
 
@@ -272,6 +411,84 @@ can run the other pipeline commands too, for example
 `docker compose run --rm app narrative-drift signals list`; it leaves out the optional
 `embeddings` extra, so run `embed` outside the container.
 
+## Evaluation
+
+`eval report --run NAME` writes `report.md` and its figures into `--out` (default
+`eval/report/`). The same run gives the same files. It measures:
+
+- **Known-event recall.** [eval/events.yaml](eval/events.yaml) lists 12 OpenAI events (from the
+  ChatGPT release on 2022-11-30 to the completed recapitalization on 2025-10-28), 5 other
+  technology events (the Twitter acquisition, the FTX bankruptcy, the Silicon Valley Bank
+  collapse, the CrowdStrike outage, the April 2025 tariffs) and 2 negative events that should not
+  show as a shift (the EU AI Act entering into force, a major news event outside technology).
+  Each has its public date, a public reference URL and the keyword tokens of topics covering it.
+  A signal detects an event when its onset period overlaps the lag window (`--lag-min`,
+  `--lag-max`, default 0 to +7 days after the event) and one of the event's terms is among the
+  signal's keywords (the topic's keywords at the onset and the signal's attributed keywords).
+  Recall is reported per signal type and by any type, with a figure of recall against the
+  maximum lag. Negative events are listed with any signal that matches them and are left out of
+  recall.
+- **Signal rate.** Signals per topic-month, per type: one topic tracked for one weekly period
+  counts 7 / 30.44 topic-months. The event list is far from every change in the news, so this is
+  an upper bound of the false-alarm rate, not the rate itself.
+- **Cluster quality** per checkpoint, as `topics quality` prints it: silhouette and
+  Davies-Bouldin index in the run's PCA space, the outlier share, and the adjusted Rand index
+  between the previous period's assignments and the same articles assigned by the next
+  checkpoint (stability). Plus **keyword coherence**: the mean normalised PMI of the pairs among
+  each topic's top 10 keywords, from their co-occurrence in the run's articles.
+- **Grounding coverage** of the interpretations per signal type: how many were interpreted, the
+  mean term coverage and how many were flagged as low grounding.
+- **A labelled sample**, judged by a person. `eval sample --run NAME` exports a seeded sample of
+  flagged shifts (150 by default, an equal share per signal type, without the births of the
+  run's first 60 days) and of topic labels (50) to `eval/labels/shifts.csv` and
+  `eval/labels/topic_labels.csv`: IDs, dates, article URLs and an empty `judgement` column, no
+  article text. A shift is judged `narrative_shift`, `content_shift` or `noise`, a topic label
+  `accurate`, `vague` or `wrong`, by reading it in the web UI. `eval score` summarises a filled
+  sample, the report adds the share of real shifts per type and how often the model's
+  content/narrative classification agrees with the judgement, and
+  [eval/labelled_sample.ipynb](eval/labelled_sample.ipynb) plots it. Until judgements exist,
+  the report states the sample as pending; no judgements are included yet.
+
+## Data and licence
+
+- **TechCrunch dataset.** The Hugging Face dataset
+  [`EhsanShahbazi/techcrunch-articles`](https://huggingface.co/datasets/EhsanShahbazi/techcrunch-articles)
+  is gated: each user requests access with their own account and accepts its terms. The article
+  text is copyrighted by its publisher, and the publisher's terms do not allow republishing it.
+  This repository contains no article text, no dump, no embeddings and no recorded LLM reply
+  derived from it; `ingest` loads the user's own download into the user's own database.
+  `llm-replay/` and `data/` are excluded from Git for that reason. The events file holds dates
+  and links to public pages only, and an exported labelled sample holds IDs and article URLs.
+- **Demo corpus.** The articles in [demo/](demo/) are invented for this repository: every
+  company, product, place and event in them is made up. They are released under the
+  repository's licence, with their embeddings and recorded replies.
+- **Embedding models.** `BAAI/bge-m3` and `BAAI/bge-small-en-v1.5` are MIT-licensed and loaded
+  from Hugging Face at pinned revisions; no model is stored in the repository.
+- **Code.** MIT, see [LICENSE](LICENSE).
+
+## Limitations
+
+- **No result on the real data yet.** The numbers above come from the synthetic demo corpus,
+  whose shifts were built to be found. The real evaluation needs the gated dataset and is run by
+  each user; until a run is published here, nothing is claimed about recall on TechCrunch.
+- **Abrupt changes show as births, not drift.** A burst of articles on a new subject starts its
+  own topic, so the birth signal carries most abrupt news; drift catches a topic whose coverage
+  moves gradually. Reading both together is needed to see that a company's story changed.
+- **Deaths are late by design.** A topic is retired once its faded weight drops below the
+  threshold, weeks after its last article, so the end of a story is reported with a lag.
+- **Event matching is approximate.** An event counts as detected when any signal with one of its
+  terms falls in the lag window. Broad terms such as `gpt` can be matched by an unrelated story
+  about the same company, and a story covered under other words is missed.
+- **Many small topics.** The cluster radius is a low percentile of the warm-up's pairwise
+  distances, which favours many tight micro-clusters over a few broad themes; one story can be
+  split over several topics, each with its own birth and death.
+- **The LLM layer is only as good as its model.** Term coverage checks that cited keywords occur
+  in the attributed articles, not that a summary is right, and the content/narrative
+  classification is unchecked until a labelled sample exists. The demo's replies were written
+  for its corpus and show the format, not the quality of any particular model.
+- **English and one source.** Keywords use an English spaCy model, and the system was built for
+  one publisher's stream; other sources need their own loader.
+
 ## Tests
 
 ```sh
@@ -283,7 +500,9 @@ uv run pytest
 Tests need no model download and make no network call: the embedding step is tested with a stub
 encoder, the spaCy model is a regular dependency, the LLM layer runs on hand-written replay files
 in `tests/fixtures/llm` written for the invented test stream, and the Ollama and OpenRouter
-clients are tested against a local stub server. Database tests run against the database named by
+clients are tested against a local stub server. The demo itself runs as a test, on the committed
+corpus, and must replay every recorded reply and find the injected events. Database tests run
+against the database named by
 `NARRATIVE_DRIFT_TEST_DATABASE_URL` and are skipped when it is unset. They migrate that database
 up and down, so point it at a disposable database, not the one holding your data:
 

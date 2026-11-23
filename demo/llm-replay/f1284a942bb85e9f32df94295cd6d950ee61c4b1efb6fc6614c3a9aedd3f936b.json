@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "death-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "A news topic has stopped receiving new articles and is considered finished. Write a short retrospective of what it covered, based only on the material below. Do not speculate about why it ended: the only evidence is that articles stopped arriving.\n\nKeywords of its last period with articles: lumora_labs, chatbot, release, assistant, meeting, parallax, research, enterprise, office, copperleaf_airlines\n\nIt was tracked from 2024-01-29 to 2024-01-29.\n\nArticles per period over its last periods: 2024-01-29: 2, 2024-02-05: 0\n\nReply with only a JSON object with this field:\n\"summary\": one or two sentences on what the topic covered, how long it ran and roughly when its coverage tapered off. Do not state or imply a cause.",
+  "response": "{\"summary\": \"The topic covered a Lumora Labs chatbot and assistant release, including meeting and office use and Parallax research, with Copperleaf Airlines among its keywords. It appeared only in the week of 2024-01-29 (two articles).\"}"
+}

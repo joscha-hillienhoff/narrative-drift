@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: agent, sentigrid, security, hospital, ransomware, password, phishing, intrusion, laptop, server, breach, threat, endpoint, patch, protection\n\nHeadlines of representative articles:\n- Sentigrid buys a cloud security startup for 4 million dollars\n- 54 hospitals in Kelvin Bay hit by ransomware, Sentigrid says\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Sentigrid Kelvin Bay Ransomware\", \"description\": \"Sentigrid buys a cloud security startup, and 54 hospitals in Kelvin Bay are hit by ransomware, according to Sentigrid.\"}"
+}

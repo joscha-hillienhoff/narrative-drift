@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: pulsora, heart, wearable, sleep, holiday, alert, regulator, rhythm, watch, fitness, workout, discount, insurer, step, beat\n\nHeadlines of representative articles:\n- Pulsora sells 31 hundred thousand wearables, up 22%\n- Pulsora sells 3 hundred thousand wearables, up 4%\n- Pulsora sells 48 hundred thousand wearables, up 5%\n- Pulsora sells 56 hundred thousand wearables, up 33%\n- Pulsora sells 54 hundred thousand wearables, up 5%\n- Insurers in Northbay reward Pulsora step counts with 36% discounts\n- Pulsora smartwatch adds blood oxygen sensing and 50-day battery\n- Pulsora sells 2 hundred thousand wearables, up 24%\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Pulsora Wearable Sales\", \"description\": \"Pulsora reports wearable sales growth, a smartwatch with blood oxygen sensing, and insurer step-count discounts.\"}"
+}

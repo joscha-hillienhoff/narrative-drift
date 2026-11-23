@@ -1,0 +1,36 @@
+# The shifts injected into the synthetic demo corpus (see build_fixture.py), as a check set for
+# `narrative-drift eval report --run demo --events demo/events.yaml`. The events are invented, so
+# they have no reference URL. Weeks count from Monday 2024-01-01.
+
+events:
+  - id: voltaric-recall
+    date: 2024-09-23
+    title: Voltaric recalls sedans over battery fires (week 38, a one-week burst)
+    terms: [recall]
+  - id: lumora-scrutiny
+    date: 2024-10-07
+    title: Coverage of Lumora Labs turns from launches to lawsuits and regulators (week 40)
+    terms: [lawsuit, copyright, inquiry]
+  - id: qubitarc-appears
+    date: 2024-10-21
+    title: A quantum computing startup, Qubitarc, starts to be covered (week 42)
+    terms: [qubitarc]
+  - id: skyvane-coverage-ends
+    date: 2024-11-04
+    title: Coverage of Skyvane Launch stops (week 44)
+    terms: [skyvane]
+    note: A topic is retired only after its weight has faded, weeks after its last article.
+  - id: corvexa-collapse
+    date: 2024-11-18
+    title: Corvexa Exchange collapses, then coverage turns to its bankruptcy (week 46)
+    terms: [withdrawal, bankruptcy, collapse]
+  - id: sentigrid-outage
+    date: 2024-12-30
+    title: A faulty Sentigrid update causes a global outage (week 52, a one-week burst)
+    terms: [outage]
+
+  - id: halcyra-unchanged
+    date: 2024-10-14
+    title: Nothing happens to Halcyra Semiconductor (a control without an injected shift)
+    terms: [halcyra]
+    negative: true

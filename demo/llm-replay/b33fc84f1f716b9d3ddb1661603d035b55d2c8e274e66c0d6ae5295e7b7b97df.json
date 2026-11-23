@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: valuation, lumora_labs, office, parallax, benchmark, research, release, developer, chatbot, update, text, context, reasoning, score, enterprise\n\nHeadlines of representative articles:\n- Lumora Labs raises at a 3 billion dollar valuation, opens Kelvin Bay office\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Lumora Labs Valuation and Offices\", \"description\": \"Lumora Labs raises money at a higher valuation and opens new offices while trading benchmark claims with Parallax AI.\"}"
+}

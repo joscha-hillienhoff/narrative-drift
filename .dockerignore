@@ -10,3 +10,5 @@ llm-replay
 tests
 web/node_modules
 web/dist
+demo
+eval

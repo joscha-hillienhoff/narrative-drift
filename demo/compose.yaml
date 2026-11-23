@@ -1,0 +1,38 @@
+# The self-contained demo, started by `make demo`: a throwaway database, then the app image
+# running every pipeline step on the synthetic corpus in this directory and serving the API and
+# the web UI. Nothing is downloaded at run time and no API key is needed. `make demo-down`
+# removes the containers and the database.
+
+name: narrative-drift-demo
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+      POSTGRES_DB: demo
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo -d demo"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  app:
+    build: ..
+    environment:
+      NARRATIVE_DRIFT_DATABASE_URL: postgresql+psycopg://demo:demo@db:5432/demo
+    volumes:
+      - ./:/app/demo:ro
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-8000}:8000"
+    command:
+      - sh
+      - -c
+      - >-
+        narrative-drift db upgrade &&
+        narrative-drift demo &&
+        exec narrative-drift serve --host 0.0.0.0 --port 8000
+    depends_on:
+      db:
+        condition: service_healthy

@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: tonne, carbon, removal, terrawick, sorbent, credit, capture, verifier, emission, power, climate, plant, critic, scale, cost\n\nHeadlines of representative articles:\n- Terrawick raises 19 million dollars for 26 carbon removal plants\n- Terrawick sorbent could cut capture costs by 3% in Kelvin Bay\n- Terrawick Carbon opens a 58 thousand tonne direct air capture plant in Northbay\n- Terrawick raises 26 million dollars for 33 carbon removal plants\n- Terrawick raises 9 million dollars for 41 carbon removal plants\n- Terrawick sorbent could cut capture costs by 19% in Kelvin Bay\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Terrawick Carbon Removal Funding\", \"description\": \"Terrawick raises funding for carbon removal plants, opens a direct air capture plant and develops a sorbent to cut capture costs.\"}"
+}

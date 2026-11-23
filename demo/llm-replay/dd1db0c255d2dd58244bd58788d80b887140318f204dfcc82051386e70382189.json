@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: chirpline, creator, account, advertiser, brand, control, safety, algorithm, recommendation, harassment, moderation, spam, follower, subscription, feed\n\nHeadlines of representative articles:\n- Chirpline reaches 3 million daily users, up 6%\n- Chirpline creators earn 13 million dollars from 44 thousand subscriptions\n- Chirpline creators earn 21 million dollars from 30 thousand subscriptions\n- Chirpline reaches 7 million daily users, up 23%\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Chirpline Users and Creators\", \"description\": \"Chirpline's daily user growth and creator earnings from subscriptions.\"}"
+}

@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "death-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "A news topic has stopped receiving new articles and is considered finished. Write a short retrospective of what it covered, based only on the material below. Do not speculate about why it ended: the only evidence is that articles stopped arriving.\n\nKeywords of its last period with articles: skyvane, launch, satellite, booster, rocket, orbit, mission, kilogram, payload, slot\n\nIt was tracked from 2024-02-05 to 2024-10-14.\n\nArticles per period over its last periods: 2024-12-30: 0, 2025-01-06: 0, 2025-01-13: 0, 2025-01-20: 0, 2025-01-27: 0, 2025-02-03: 0, 2025-02-10: 0, 2025-02-17: 0\n\nReply with only a JSON object with this field:\n\"summary\": one or two sentences on what the topic covered, how long it ran and roughly when its coverage tapered off. Do not state or imply a cause.",
+  "response": "{\"summary\": \"The topic covered Skyvane launches, including satellites, boosters, rockets, orbit, payload slots and mission details. It ran from 2024-02-05 to 2024-10-14, and no articles arrived after that last week.\"}"
+}

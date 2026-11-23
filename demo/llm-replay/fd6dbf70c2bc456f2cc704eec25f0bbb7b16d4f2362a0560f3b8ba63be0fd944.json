@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: launch, mission, skyvane, day, site, weather, orbit, booster, satellite, end, orchard_retail\n\nHeadlines of representative articles:\n- Skyvane wins a 17 million dollar launch contract from Orchard Retail\n- Skyvane puts 9 satellites into orbit from Northbay\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Skyvane Orchard Launch Contract\", \"description\": \"Skyvane wins a 17 million dollar launch contract from Orchard Retail and puts 9 satellites into orbit from Northbay.\"}"
+}

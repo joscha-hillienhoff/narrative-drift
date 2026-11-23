@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from huggingface_hub.errors import GatedRepoError
 from pydantic import ValidationError
 
-from narrative_drift import __version__, db, embed, keywords
+from narrative_drift import __version__, db, demo, embed, keywords
 from narrative_drift.config import Settings
 from narrative_drift.ingest import ingest
 from narrative_drift.llm import ledger, providers
@@ -198,6 +198,96 @@ def build_parser() -> argparse.ArgumentParser:
     llm_commands = llm_parser.add_subparsers(dest="llm_command", required=True, metavar="COMMAND")
     llm_commands.add_parser("costs", help="print calls, tokens and cost per provider and model")
 
+    eval_parser = commands.add_parser(
+        "eval", help="evaluate a run: known-event recall, cluster quality, labelled samples"
+    )
+    eval_commands = eval_parser.add_subparsers(
+        dest="eval_command", required=True, metavar="COMMAND"
+    )
+    eval_report = eval_commands.add_parser(
+        "report", help="write the evaluation report of a run (Markdown and figures)"
+    )
+    eval_report.add_argument(
+        "--run", default="default", metavar="NAME", help="topic run name (default: %(default)s)"
+    )
+    eval_report.add_argument(
+        "--events",
+        type=Path,
+        default=Path("eval/events.yaml"),
+        metavar="FILE",
+        help="known events (default: %(default)s)",
+    )
+    eval_report.add_argument(
+        "--lag-min",
+        type=int,
+        default=0,
+        metavar="DAYS",
+        help="lag window start, in days from the event (default: %(default)s)",
+    )
+    eval_report.add_argument(
+        "--lag-max",
+        type=int,
+        default=7,
+        metavar="DAYS",
+        help="lag window end, in days from the event (default: %(default)s)",
+    )
+    eval_report.add_argument(
+        "--labels",
+        type=Path,
+        default=Path("eval/labels"),
+        metavar="DIR",
+        help="directory of the labelled sample, if any (default: %(default)s)",
+    )
+    eval_report.add_argument(
+        "--out",
+        type=Path,
+        default=Path("eval/report"),
+        metavar="DIR",
+        help="output directory (default: %(default)s)",
+    )
+    eval_sample = eval_commands.add_parser(
+        "sample", help="export a random sample of shifts and topic labels to judge"
+    )
+    eval_sample.add_argument(
+        "--run", default="default", metavar="NAME", help="topic run name (default: %(default)s)"
+    )
+    eval_sample.add_argument(
+        "--out",
+        type=Path,
+        default=Path("eval/labels"),
+        metavar="DIR",
+        help="output directory (default: %(default)s)",
+    )
+    eval_sample.add_argument(
+        "--shifts", type=int, default=150, metavar="N", help="shifts (default: %(default)s)"
+    )
+    eval_sample.add_argument(
+        "--topics", type=int, default=50, metavar="N", help="topic labels (default: %(default)s)"
+    )
+    eval_sample.add_argument("--seed", type=int, default=42, help="(default: %(default)s)")
+    eval_sample.add_argument(
+        "--overwrite", action="store_true", help="replace existing files, judgements included"
+    )
+    eval_score = eval_commands.add_parser("score", help="summarise a filled labelled sample")
+    eval_score.add_argument(
+        "--labels",
+        type=Path,
+        default=Path("eval/labels"),
+        metavar="DIR",
+        help="directory of the labelled sample (default: %(default)s)",
+    )
+
+    demo_parser = commands.add_parser(
+        "demo", help="load the synthetic demo corpus and run every pipeline step on it, offline"
+    )
+    demo_parser.add_argument(
+        "--fixture",
+        type=Path,
+        default=demo.FIXTURE_DIR,
+        metavar="DIR",
+        help="directory with the corpus and its recorded LLM replies (default: %(default)s)",
+    )
+
     serve_parser = commands.add_parser("serve", help="serve the read-only HTTP API")
     serve_parser.add_argument(
         "--host", default="127.0.0.1", help="address to listen on (default: %(default)s)"
@@ -351,6 +441,49 @@ def _signals(parser: argparse.ArgumentParser, args: argparse.Namespace, settings
         engine.dispose()
 
 
+def _eval(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Settings) -> None:
+    # Imported here: matplotlib is only needed for the report.
+    from narrative_drift.evaluation import labels
+    from narrative_drift.evaluation.events import EventFileError, load_events
+    from narrative_drift.evaluation.metrics import LagWindow
+    from narrative_drift.evaluation.report import ReportError, build_report, write_report
+
+    if args.eval_command == "score":
+        try:
+            shifts = labels.score_shifts(args.labels / labels.SHIFTS_FILE)
+            topic_labels = labels.score_topic_labels(args.labels / labels.TOPIC_LABELS_FILE)
+        except labels.SampleError as error:
+            parser.exit(1, f"narrative-drift: {error}\n")
+        print(labels.format_scores(shifts, topic_labels))
+        return
+    engine = sa.create_engine(settings.database_url)
+    try:
+        if args.eval_command == "sample":
+            shifts, topics = labels.export_sample(
+                engine, args.run, args.out, args.shifts, args.topics, args.seed, args.overwrite
+            )
+            logger.info("wrote %d shifts and %d topic labels to %s", shifts, topics, args.out)
+        else:
+            if args.lag_min > args.lag_max:
+                parser.error("--lag-min must not exceed --lag-max")
+            events = load_events(args.events)
+            report = build_report(
+                engine,
+                args.run,
+                events,
+                args.events.as_posix(),
+                LagWindow(args.lag_min, args.lag_max),
+                args.labels,
+            )
+            logger.info("wrote %s", write_report(report, args.out))
+    except (EventFileError, ReportError, labels.SampleError) as error:
+        parser.exit(1, f"narrative-drift: {error}\n")
+    except FileNotFoundError as error:
+        parser.exit(1, f"narrative-drift: {error.filename} does not exist\n")
+    finally:
+        engine.dispose()
+
+
 def _serve(args: argparse.Namespace, settings: Settings) -> None:
     # Imported here: the other commands do not need the web stack.
     import uvicorn
@@ -454,6 +587,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         _signals(parser, args, settings)
     elif args.command in ("label", "interpret", "llm"):
         _llm(parser, args, settings)
+    elif args.command == "eval":
+        _eval(parser, args, settings)
+    elif args.command == "demo":
+        engine = sa.create_engine(settings.database_url)
+        try:
+            demo.run_demo(engine, args.fixture)
+        finally:
+            engine.dispose()
     elif args.command == "serve":
         _serve(args, settings)
     return 0
