@@ -1,0 +1,7 @@
+signal_id,signal_type,topic_id,onset,article_urls,judgement,notes
+3,birth,7,2024-03-04,https://news.example/a/1 https://news.example/a/2,content_shift,
+8,birth,9,2024-04-01,https://news.example/a/3,noise,split of an existing topic
+12,death,2,2024-05-06,,,
+15,drift,4,2024-05-13,https://news.example/a/4,narrative_shift,
+16,drift,5,2024-05-20,https://news.example/a/5,content_shift,
+21,volume,4,2024-06-03,https://news.example/a/6,noise,

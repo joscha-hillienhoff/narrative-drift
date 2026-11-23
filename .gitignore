@@ -9,3 +9,5 @@ build/
 .env
 data/
 llm-replay/
+# Replies recorded for the synthetic demo corpus, which hold no third-party text.
+!demo/llm-replay/

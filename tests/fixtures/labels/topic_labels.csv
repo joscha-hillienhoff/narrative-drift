@@ -1,0 +1,4 @@
+checkpoint_id,topic_id,period_start,label,article_urls,judgement,notes
+1,7,2024-03-04,Orbital bakeries,https://news.example/a/1,accurate,
+2,9,2024-04-01,Weather umbrellas,https://news.example/a/3,vague,
+3,2,2024-05-06,Garden robots,https://news.example/a/7,,

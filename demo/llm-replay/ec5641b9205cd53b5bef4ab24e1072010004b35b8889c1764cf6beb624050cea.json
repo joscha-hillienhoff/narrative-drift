@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: qubitarc, quantum, qubit, advantage, chemistry, simulation, computer, lab, physicist, university, scheme, correction, error, computing, researcher\n\nHeadlines of representative articles:\n- Qubitarc raises 26 million dollars for 53-qubit quantum computers\n- Qubitarc raises 23 million dollars for 30-qubit quantum computers\n- Qubitarc raises 16 million dollars for 58-qubit quantum computers\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Qubitarc Qubit Funding\", \"description\": \"Qubitarc raises millions of dollars for quantum computers with 30 to 58 qubits.\"}"
+}

@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: quillstack, farm, robot, market, founder, team, product, software, investor, ashford, vale, customer, dollar\n\nHeadlines of representative articles:\n- Quillstack launches an app for pet insurance in Ashford Vale\n- Quillstack cuts 3% of its staff\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Quillstack App Staff Cuts\", \"description\": \"Quillstack launches an app for pet insurance in Ashford Vale and cuts 3% of its staff.\"}"
+}

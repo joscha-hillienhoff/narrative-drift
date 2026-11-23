@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: halcyra, process, lithography, machine, node, number, record, wafer, fab, foundry, supply, meridian_health, kelvin_bay, price, dollar\n\nHeadlines of representative articles:\n- Halcyra signs a 21 billion dollar supply deal with Meridian Health\n- Export licences delay 9% of Halcyra's chip sales to Kelvin Bay\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Halcyra Meridian Supply Deal\", \"description\": \"Halcyra signs a 21 billion dollar supply deal with Meridian Health while export licences delay some chip sales to Kelvin Bay.\"}"
+}

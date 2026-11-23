@@ -1,0 +1,115 @@
+# Known events for evaluating a run on the TechCrunch slice (2022-01-01 to 2026-02-15).
+#
+# Each event has its public date and a public reference (the primary announcement where one
+# exists, else an encyclopedia article); no article text. `terms` are keyword tokens as the
+# keyword step writes them (lower case, multi-word names joined by `_`); a signal detects an
+# event when its onset period overlaps the lag window after `date` and one of the terms is among
+# its keywords. Negative events are not expected to show as a shift and do not count towards
+# recall. Schema: src/narrative_drift/evaluation/events.py.
+
+events:
+  # OpenAI
+  - id: chatgpt-launch
+    date: 2022-11-30
+    title: OpenAI releases ChatGPT
+    terms: [chatgpt]
+    url: https://openai.com/index/chatgpt/
+  - id: gpt-4-launch
+    date: 2023-03-14
+    title: OpenAI releases GPT-4
+    terms: [gpt]
+    url: https://openai.com/index/gpt-4-research/
+  - id: altman-removed
+    date: 2023-11-17
+    title: OpenAI's board removes Sam Altman as chief executive
+    terms: [altman]
+    url: https://openai.com/index/openai-announces-leadership-transition/
+  - id: altman-reinstated
+    date: 2023-11-22
+    title: Sam Altman returns as OpenAI's chief executive
+    terms: [altman]
+    url: https://en.wikipedia.org/wiki/Removal_of_Sam_Altman_from_OpenAI
+    note: Five days after the removal, so a signal can count for both events.
+  - id: sora-preview
+    date: 2024-02-15
+    title: OpenAI previews the Sora video model
+    terms: [sora]
+    url: https://openai.com/index/video-generation-models-as-world-simulators/
+  - id: gpt-4o-launch
+    date: 2024-05-13
+    title: OpenAI releases GPT-4o
+    terms: [4o, gpt]
+    url: https://openai.com/index/hello-gpt-4o/
+  - id: o1-preview-launch
+    date: 2024-09-12
+    title: OpenAI releases o1-preview
+    terms: [o1]
+    url: https://openai.com/index/introducing-openai-o1-preview/
+  - id: sora-launch
+    date: 2024-12-09
+    title: OpenAI opens Sora to the public
+    terms: [sora]
+    url: https://openai.com/index/sora-is-here/
+  - id: openai-restructuring-plan
+    date: 2024-12-27
+    title: OpenAI announces a plan to restructure its for-profit arm as a public benefit corporation
+    terms: [nonprofit]
+    url: https://openai.com/index/why-our-structure-must-evolve-to-advance-our-mission/
+  - id: deepseek-shock
+    date: 2025-01-27
+    title: DeepSeek's R1 app tops the app charts and chip stocks fall
+    terms: [deepseek]
+    url: https://en.wikipedia.org/wiki/DeepSeek
+  - id: gpt-5-launch
+    date: 2025-08-07
+    title: OpenAI releases GPT-5
+    terms: [gpt]
+    url: https://openai.com/index/introducing-gpt-5/
+  - id: openai-restructuring-completed
+    date: 2025-10-28
+    title: OpenAI completes its recapitalization
+    terms: [nonprofit, recapitalization]
+    url: https://openai.com/index/built-to-benefit-everyone/
+
+  # Other technology news
+  - id: twitter-acquisition
+    date: 2022-10-27
+    title: Elon Musk completes the acquisition of Twitter
+    terms: [twitter, musk]
+    url: https://en.wikipedia.org/wiki/Acquisition_of_Twitter_by_Elon_Musk
+  - id: ftx-bankruptcy
+    date: 2022-11-11
+    title: FTX files for bankruptcy
+    terms: [ftx]
+    url: https://en.wikipedia.org/wiki/Bankruptcy_of_FTX
+  - id: svb-collapse
+    date: 2023-03-10
+    title: Silicon Valley Bank is closed by regulators
+    terms: [svb, silicon_valley_bank]
+    url: https://en.wikipedia.org/wiki/Collapse_of_Silicon_Valley_Bank
+  - id: crowdstrike-outage
+    date: 2024-07-19
+    title: A faulty CrowdStrike update causes a global IT outage
+    terms: [crowdstrike]
+    url: https://en.wikipedia.org/wiki/2024_CrowdStrike-related_IT_outages
+  - id: liberation-day-tariffs
+    date: 2025-04-02
+    title: The United States announces broad import tariffs
+    terms: [tariff]
+    url: https://en.wikipedia.org/wiki/Liberation_Day_tariffs
+
+  # Negative events
+  - id: eu-ai-act-in-force
+    date: 2024-08-01
+    title: The EU AI Act enters into force
+    terms: [act]
+    url: https://en.wikipedia.org/wiki/Artificial_Intelligence_Act
+    negative: true
+    note: A long-announced milestone of a law covered for years; no abrupt change is expected.
+  - id: queen-elizabeth-death
+    date: 2022-09-08
+    title: Death of Queen Elizabeth II
+    terms: [queen, elizabeth]
+    url: https://en.wikipedia.org/wiki/Death_and_state_funeral_of_Elizabeth_II
+    negative: true
+    note: Major news outside the corpus's subject; a technology news stream should not react.

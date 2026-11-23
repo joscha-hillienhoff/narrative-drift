@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "death-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "A news topic has stopped receiving new articles and is considered finished. Write a short retrospective of what it covered, based only on the material below. Do not speculate about why it ended: the only evidence is that articles stopped arriving.\n\nKeywords of its last period with articles: carbon, removal, tonne, sorbent, terrawick, basalt, rock, critic, scale, dioxide\n\nIt was tracked from 2024-02-26 to 2024-02-26.\n\nArticles per period over its last periods: 2024-02-26: 1, 2024-03-04: 0, 2024-03-11: 0, 2024-03-18: 0, 2024-03-25: 0\n\nReply with only a JSON object with this field:\n\"summary\": one or two sentences on what the topic covered, how long it ran and roughly when its coverage tapered off. Do not state or imply a cause.",
+  "response": "{\"summary\": \"The topic covered carbon dioxide removal by Terrawick, using sorbents and basalt rock, with discussion of tonnage, scale and critics. It appeared in a single week, 2024-02-26 (one article), and none followed.\"}"
+}

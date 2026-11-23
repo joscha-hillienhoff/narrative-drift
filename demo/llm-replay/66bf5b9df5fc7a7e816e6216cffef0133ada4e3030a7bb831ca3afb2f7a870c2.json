@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: lumora, benchmark, chatbot, api, assist, language, version, research, parallax, developer, office, eastmere, price\n\nHeadlines of representative articles:\n- Lumora 3 beats Parallax AI on 56 benchmarks, Lumora Labs says\n- Lumora Assist reaches 3 million weekly users after Lumora 4 launch\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Lumora 3 Assist Users\", \"description\": \"Lumora Labs claims Lumora 3 beats Parallax AI on benchmarks, and Lumora Assist reaches 3 million weekly users after the Lumora 4 launch.\"}"
+}

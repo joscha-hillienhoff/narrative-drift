@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: deposit, prosecutor, withdrawal, collapse, value, affiliate, cent, officer, run, bankruptcy, peg, exchange, coin, outflow, wallet\n\nHeadlines of representative articles:\n- Corvexa files for bankruptcy with a 5 billion dollar hole\n- Corvexa files for bankruptcy with a 8 billion dollar hole\n- Corvexa files for bankruptcy with a 12 billion dollar hole\n- Prosecutors investigate 24 billion dollars missing from Corvexa\n- Prosecutors investigate 5 billion dollars missing from Corvexa\n- Corvexa Exchange halts withdrawals for 11 million customers\n- Corvexa files for bankruptcy with a 2 billion dollar hole\n- Corvexa Exchange halts withdrawals for 45 million customers\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Corvexa Exchange Collapse\", \"description\": \"Corvexa Exchange halts withdrawals and files for bankruptcy as prosecutors investigate billions of dollars missing.\"}"
+}

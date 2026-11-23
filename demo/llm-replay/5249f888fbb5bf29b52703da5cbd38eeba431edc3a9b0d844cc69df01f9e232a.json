@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: pulsora, discount, insurer, step, heart, holiday, rate, alert, regulator, rhythm, watch, count, health, blood, oxygen\n\nHeadlines of representative articles:\n- Insurers in Ashford Vale reward Pulsora step counts with 31% discounts\n- Insurers in Eastmere reward Pulsora step counts with 35% discounts\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Pulsora Insurer Step Discounts\", \"description\": \"Insurers in Ashford Vale and Eastmere reward Pulsora step counts with discounts of about 31% to 35%.\"}"
+}

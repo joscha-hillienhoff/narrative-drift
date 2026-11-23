@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "label-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "You are naming a topic: a cluster of news articles that all cover the same ongoing story.\n\nKeywords of the topic, most characteristic first: outage, computer, million, check, airline, flight, loop, screen, claim, hand, update, fix, bank, paper, sentigrid\n\nHeadlines of representative articles:\n- Faulty Sentigrid update crashes 11 million computers\n- Sentigrid shares drop 34% after global outage\n- Sentigrid apologises as outage costs reach 6 billion dollars\n- Sentigrid shares drop 19% after global outage\n- Sentigrid apologises as outage costs reach 18 billion dollars\n- Faulty Sentigrid update crashes 40 million computers\n- Sentigrid shares drop 26% after global outage\n- Sentigrid apologises as outage costs reach 29 billion dollars\n\nReply with only a JSON object with exactly these two fields:\n\"label\": a short name for the topic, two to four words, without trailing punctuation.\n\"description\": one sentence of at most 200 characters on what the topic is currently about.",
+  "response": "{\"label\": \"Sentigrid Global Outage\", \"description\": \"A faulty Sentigrid update crashes millions of computers, with shares dropping and outage costs reaching billions of dollars.\"}"
+}

@@ -1,0 +1,9 @@
+{
+  "model": "demo-fixture",
+  "prompt_version": "death-v1",
+  "source": "written for the demo corpus",
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "prompt": "A news topic has stopped receiving new articles and is considered finished. Write a short retrospective of what it covered, based only on the material below. Do not speculate about why it ended: the only evidence is that articles stopped arriving.\n\nKeywords of its last period with articles: chip, halcyra, sale, demand, export, licence, supply, bottleneck, output, packaging\n\nIt was tracked from 2024-04-22 to 2024-05-06.\n\nArticles per period over its last periods: 2024-06-10: 0, 2024-06-17: 0, 2024-06-24: 0, 2024-07-01: 0, 2024-07-08: 0, 2024-07-15: 0, 2024-07-22: 0, 2024-07-29: 0\n\nReply with only a JSON object with this field:\n\"summary\": one or two sentences on what the topic covered, how long it ran and roughly when its coverage tapered off. Do not state or imply a cause.",
+  "response": "{\"summary\": \"The topic covered Halcyra chip sales, demand, export licences, supply bottlenecks, output and packaging. It ran from 2024-04-22 to 2024-05-06, and no articles arrived after that last week.\"}"
+}
