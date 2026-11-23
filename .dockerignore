@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+.env
+**/__pycache__
+.pytest_cache
+.ruff_cache
+data
+llm-replay
+tests
+web/node_modules
+web/dist
