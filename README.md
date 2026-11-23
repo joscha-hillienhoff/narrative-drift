@@ -12,7 +12,8 @@ that each user downloads, with a demo mode that needs no API key.
 **Status: work in progress.** The repository currently contains the project skeleton (package,
 database schema, CI), article ingestion with cleaning and de-duplication, embeddings, keyword
 extraction, the streaming topic model, shift detection with attribution, the LLM layer
-(topic labels and shift interpretations) and a read-only HTTP API. The UI follows.
+(topic labels and shift interpretations), a read-only HTTP API and a web UI. The evaluation and
+a self-contained demo follow.
 
 ## Setup
 
@@ -219,6 +220,58 @@ A browser app on another origin can call the API once its origin is listed, comm
 `NARRATIVE_DRIFT_API_CORS_ORIGINS` (for example `http://localhost:5173`; `*` allows any). By
 default no CORS headers are sent.
 
+## Web UI
+
+The web UI in `web/` (React, Vite and TypeScript) shows what the pipeline found, read-only:
+
+- **Topics**: the topics of a run at a checkpoint, largest first, with label (or top keywords
+  while unlabelled), size and keywords.
+- **Timeline**: articles per topic and checkpoint as a line chart with a marker at each shift's
+  onset, filtered by date range and by up to eight topics.
+- **Shifts**: signals filtered by type and onset, and per shift its keyword changes before and
+  after, the attributed articles, the LLM interpretation with its term coverage and low-coverage
+  flag, and the cost of the call.
+- **Topic** and **article** pages, with a topic's label and keyword history, and a **System**
+  page with row counts, runs and the LLM cost summary.
+
+`serve` also serves a production build of the UI at `/ui/` (and redirects `/` there) whenever
+`web/dist/index.html` exists; `NARRATIVE_DRIFT_UI_DIR` points it at another build. The UI calls
+the API on the same origin, so no CORS setting is needed. Building needs Node.js 22.22 or later
+(`web/.nvmrc` names the version CI uses):
+
+```sh
+cd web
+npm ci
+npm run build
+cd ..
+uv run narrative-drift serve        # UI at http://127.0.0.1:8000/ui/
+```
+
+For development, run the API and the Vite dev server side by side. The dev server reloads on
+every change and forwards API requests to `NARRATIVE_DRIFT_API_URL` (default
+`http://127.0.0.1:8000`); `npm run preview` serves the production build the same way.
+
+```sh
+uv run narrative-drift serve        # in one terminal
+cd web && npm run dev               # in another: http://localhost:5173/ui/
+```
+
+### Docker
+
+The `Dockerfile` builds the UI with Node and installs it with the package into a slim Python
+image, which serves the API and the UI on port 8000. The `app` service in `docker-compose.yml`
+runs it next to the database:
+
+```sh
+docker compose up -d --build                                   # db and app
+docker compose run --rm app narrative-drift db upgrade         # once, on a new database
+```
+
+The UI is then at http://127.0.0.1:8000/ui/ (`APP_PORT` in `.env` changes the port). The image
+can run the other pipeline commands too, for example
+`docker compose run --rm app narrative-drift signals list`; it leaves out the optional
+`embeddings` extra, so run `embed` outside the container.
+
 ## Tests
 
 ```sh
@@ -238,6 +291,15 @@ up and down, so point it at a disposable database, not the one holding your data
 docker compose exec db createdb -U narrative_drift narrative_drift_test
 NARRATIVE_DRIFT_TEST_DATABASE_URL=postgresql+psycopg://narrative_drift:change-me@localhost:5432/narrative_drift_test \
   uv run pytest
+```
+
+The UI has its own checks; its tests render the pages against mocked API responses:
+
+```sh
+cd web
+npm run lint        # ESLint and Prettier
+npm run typecheck
+npm test
 ```
 
 Install the Git hooks with `uv run pre-commit install`.

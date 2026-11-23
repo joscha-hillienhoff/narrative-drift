@@ -67,6 +67,27 @@ def test_serve_starts_the_api_with_the_given_address(
     assert (started["host"], started["port"]) == ("0.0.0.0", 9100)
     app = started["app"]
     assert [m.cls.__name__ for m in app.user_middleware] == ["CORSMiddleware"]
+    assert not any(getattr(route, "name", None) == "ui" for route in app.routes)
+
+
+def test_serve_serves_the_ui_build_when_it_exists(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    started: dict[str, object] = {}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NARRATIVE_DRIFT_DATABASE_URL", "postgresql+psycopg://u:p@db.example/x")
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: started.update(app=app, **kwargs))
+    (tmp_path / "web" / "dist").mkdir(parents=True)
+    (tmp_path / "web" / "dist" / "index.html").write_text("<!doctype html>")
+
+    assert main(["serve"]) == 0
+    assert any(getattr(route, "name", None) == "ui" for route in started["app"].routes)
+
+    build = tmp_path / "elsewhere"
+    build.mkdir()
+    monkeypatch.setenv("NARRATIVE_DRIFT_UI_DIR", str(build))
+    assert main(["serve"]) == 0
+    assert not any(getattr(route, "name", None) == "ui" for route in started["app"].routes)
 
 
 @pytest.mark.parametrize("port", ["0", "65536", "http"])

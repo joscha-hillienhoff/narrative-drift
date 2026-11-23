@@ -357,10 +357,16 @@ def _serve(args: argparse.Namespace, settings: Settings) -> None:
 
     from narrative_drift.api.app import create_app
 
+    ui_dir: Path | None = settings.ui_dir
+    if (settings.ui_dir / "index.html").is_file():
+        logger.info("serving the UI from %s at /ui/", settings.ui_dir)
+    else:
+        logger.info("no UI build in %s; serving the API only", settings.ui_dir)
+        ui_dir = None
     engine = sa.create_engine(settings.database_url, pool_pre_ping=True)
     try:
         uvicorn.run(
-            create_app(engine, settings.api_cors_origins),
+            create_app(engine, settings.api_cors_origins, ui_dir),
             host=args.host,
             port=args.port,
             log_level="info",

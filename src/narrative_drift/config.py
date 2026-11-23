@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     """Origins allowed to call the read API from a browser, comma-separated in the environment
     (`*` allows any). Empty, the API sends no CORS headers."""
 
+    ui_dir: Path = Path("web/dist")
+    """Build of the web UI, which `serve` serves at `/ui/` when it contains an `index.html`."""
+
     @field_validator("api_cors_origins", mode="before")
     @classmethod
     def _split_origins(cls, value: object) -> object:
