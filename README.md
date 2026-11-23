@@ -36,15 +36,55 @@ coverage simply stops: its topics are retired only once their weight has faded, 
 more later, which the recall curve shows. Because the corpus was built to contain these shifts,
 the numbers are a check that the pipeline works end to end, not a benchmark.
 
-On the real data the same report is produced by `narrative-drift eval report` against the 17
-public events (and two negative controls) in [eval/events.yaml](eval/events.yaml); see
-[Evaluation](#evaluation). No result on the TechCrunch slice is included in this repository yet.
-
 ![Timeline of the demo corpus with shift markers](docs/screenshots/timeline.png)
 
 | Shift detail | Topics |
 |---|---|
 | ![A birth signal with its keywords, articles and interpretation](docs/screenshots/shift.png) | ![The topics of the demo run with their labels](docs/screenshots/topics.png) |
+
+### TechCrunch slice
+
+The same pipeline was run on the default slice of the TechCrunch dataset against the 17 public
+events (and two negative controls) in [eval/events.yaml](eval/events.yaml). The full report is
+[eval/report/report.md](eval/report/report.md).
+
+| | TechCrunch, 2022-01-01 to 2026-02-15 |
+|---|---:|
+| articles after cleaning and de-duplication | 38,548 (216 weekly periods) |
+| public events detected within 0 to +7 days | **11 of 17 (65%)**: volume 11, drift 4, birth 0, death 0 |
+| negative controls matched by a signal | 0 of 2 |
+| signals per topic-month (births, deaths, volume, drift) | 0.041, 0.021, 0.206, 0.049 |
+| silhouette / Davies-Bouldin, mean per checkpoint | 0.08 / 1.32 |
+| ARI against the previous checkpoint, mean | 0.85 |
+| outlier share | 19% |
+| keyword coherence (NPMI of the top 10 keywords), mean | 0.04 |
+| term coverage of the interpretations | not measured (no LLM run) |
+
+![Known-event recall by lag on the TechCrunch slice](eval/report/figures/recall_by_lag.png)
+
+Configuration of this run, from commit `8fa704f` (the signal and topic thresholds are the code
+defaults listed in [Configuration](#configuration)):
+
+- dataset `EhsanShahbazi/techcrunch-articles` at revision `f1f4ced345899b75fa9b7dd4ba3b5a351ec6d993`,
+  published 2022-01-01 to 2026-02-15 (UTC), 38,562 articles selected and 38,548 kept after
+  de-duplication;
+- embeddings `BAAI/bge-small-en-v1.5` at its pinned revision, on a CPU, title and body cut to 512
+  tokens;
+- `topics run --period week` (default topic-model parameters, seed 42), `signals run`, then
+  `eval report` with the default lag window of 0 to +7 days;
+- no LLM step was run, so there are no interpretations or topic labels in this run.
+
+What the numbers mean. *Recall* is the share of the 17 listed events for which some signal's
+onset falls in the lag window and carries one of the event's keyword terms, so it measures
+whether a known story shows up as a flagged change within a week, not whether the flag
+explains it. Seven of the eleven detected events are matched by a volume spike only, and the
+event list holds mostly OpenAI news (12 of 17 events). The 0.318 signals per topic-month in
+total are an upper bound of the false-alarm rate: the event list is far from every change in
+the news, so signals it does not match are not necessarily false, and none was judged by a
+person. Cluster quality is low in absolute terms (silhouette 0.08, keyword coherence 0.04): the
+topics are fine-grained micro-clusters of one publisher's technology news, whose articles
+overlap heavily, not well-separated themes. The numbers describe a single run with one
+embedding model and one parameter set.
 
 ## How it works
 
@@ -468,12 +508,21 @@ can run the other pipeline commands too, for example
 
 ## Limitations
 
-- **No result on the real data yet.** The numbers above come from the synthetic demo corpus,
-  whose shifts were built to be found. The real evaluation needs the gated dataset and is run by
-  each user; until a run is published here, nothing is claimed about recall on TechCrunch.
-- **Abrupt changes show as births, not drift.** A burst of articles on a new subject starts its
-  own topic, so the birth signal carries most abrupt news; drift catches a topic whose coverage
-  moves gradually. Reading both together is needed to see that a company's story changed.
+- **The demo numbers are not a benchmark.** The demo corpus is synthetic and its shifts were
+  built to be found. The only measurement on real data is the single TechCrunch run above: one
+  slice, one embedding model, default parameters and 17 events chosen in advance, so its 65%
+  recall carries wide uncertainty and says little about other sources or periods.
+- **Recall means a flagged change, not an explained one.** An event counts as detected when any
+  signal with one of its terms falls in the lag window; it is not checked that the signal
+  describes the event. Six of the 17 events were missed: five about OpenAI (ChatGPT,
+  o1-preview, the restructuring plan, GPT-5 and the recapitalization) and the CrowdStrike outage.
+- **Real events show as volume spikes, not births.** On the demo corpus abrupt news starts a
+  new topic and is flagged as a birth. On the TechCrunch slice no birth or death signal matched
+  any event, and the events were found as volume spikes of existing topics and, for four of
+  them, as centroid drift.
+- **No false-alarm rate.** The signal rate is an upper bound, and the two negative controls (the
+  death of Queen Elizabeth II and the EU AI Act) are too few to estimate one; the labelled sample
+  that would measure the share of real shifts has not been judged.
 - **Deaths are late by design.** A topic is retired once its faded weight drops below the
   threshold, weeks after its last article, so the end of a story is reported with a lag.
 - **Event matching is approximate.** An event counts as detected when any signal with one of its
