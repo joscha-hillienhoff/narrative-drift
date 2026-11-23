@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+import uvicorn
 
 from narrative_drift import __version__
 from narrative_drift.cli import main
@@ -49,3 +50,28 @@ def test_db_upgrade_and_downgrade(
         assert "articles" not in sa.inspect(engine).get_table_names()
     finally:
         engine.dispose()
+
+
+def test_serve_starts_the_api_with_the_given_address(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    started: dict[str, object] = {}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NARRATIVE_DRIFT_DATABASE_URL", "postgresql+psycopg://u:p@db.example/x")
+    monkeypatch.setenv("NARRATIVE_DRIFT_API_CORS_ORIGINS", "http://localhost:5173")
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: started.update(app=app, **kwargs))
+
+    assert main(["serve"]) == 0
+    assert (started["host"], started["port"]) == ("127.0.0.1", 8000)
+    assert main(["serve", "--host", "0.0.0.0", "--port", "9100"]) == 0
+    assert (started["host"], started["port"]) == ("0.0.0.0", 9100)
+    app = started["app"]
+    assert [m.cls.__name__ for m in app.user_middleware] == ["CORSMiddleware"]
+
+
+@pytest.mark.parametrize("port", ["0", "65536", "http"])
+def test_serve_rejects_an_invalid_port(port: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(["serve", "--port", port])
+    assert exit_info.value.code == 2
+    assert "--port" in capsys.readouterr().err

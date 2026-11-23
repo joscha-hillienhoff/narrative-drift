@@ -11,8 +11,8 @@ that each user downloads, with a demo mode that needs no API key.
 
 **Status: work in progress.** The repository currently contains the project skeleton (package,
 database schema, CI), article ingestion with cleaning and de-duplication, embeddings, keyword
-extraction, the streaming topic model, shift detection with attribution, and the LLM layer
-(topic labels and shift interpretations). The API and the UI follow.
+extraction, the streaming topic model, shift detection with attribution, the LLM layer
+(topic labels and shift interpretations) and a read-only HTTP API. The UI follows.
 
 ## Setup
 
@@ -186,6 +186,38 @@ uv run narrative-drift interpret --provider openrouter --model openai/gpt-4o-min
 same prompts can later be replayed at no cost. Recorded replies contain the prompts, and with them
 article text, so the default directory `llm-replay/` is excluded from Git; keep recordings of
 copyrighted articles out of the repository.
+
+## API
+
+`serve` starts a read-only HTTP API over the database, with the pipeline's results as JSON:
+
+```sh
+uv run narrative-drift serve                       # http://127.0.0.1:8000
+uv run narrative-drift serve --host 0.0.0.0 --port 9000
+```
+
+Interactive documentation is served at `/docs` and the OpenAPI schema at `/openapi.json`. The
+API has no endpoint that writes, runs a pipeline step or calls an LLM, and each request runs in a
+read-only transaction. It has no authentication; keep it on a trusted network.
+
+| endpoint | returns |
+|---|---|
+| `GET /system` | version, row counts, the latest checkpoint and the LLM cost summary from the ledger |
+| `GET /runs`, `GET /runs/{run}` | topic runs with their period, checkpoints and signal counts |
+| `GET /runs/{run}/topics` | topic states at a checkpoint (default the latest): label, description, article count, top keywords; `checkpoint_id`, `status`, `keywords`, `limit`, `offset` |
+| `GET /runs/{run}/topics/{topic_id}` | a topic's labels and its volume and keywords at every checkpoint |
+| `GET /runs/{run}/timeline` | article counts per topic for each checkpoint, plus shift markers; `since`, `until`, `topic_id` |
+| `GET /shifts` | signals; `run`, `type`, `topic_id`, `since`, `until` (onset period), `order`, `limit`, `offset` |
+| `GET /shifts/{signal_id}` | a signal with its keyword changes, attributed articles, interpretation, grounding score and LLM call (provider, model, tokens, cost) |
+| `GET /articles/{article_id}`, `GET /articles/by-url?url=` | one article |
+
+Lists are paged with `limit` (default 50, at most 200) and `offset` and answer with `items`,
+`total`, `limit` and `offset`. Dates are `YYYY-MM-DD`, inclusive and in UTC. An unknown run,
+checkpoint, topic, signal or article is a `404`; an invalid parameter is a `422`.
+
+A browser app on another origin can call the API once its origin is listed, comma-separated, in
+`NARRATIVE_DRIFT_API_CORS_ORIGINS` (for example `http://localhost:5173`; `*` allows any). By
+default no CORS headers are sent.
 
 ## Tests
 
