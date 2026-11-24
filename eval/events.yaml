@@ -55,11 +55,6 @@ events:
     title: OpenAI announces a plan to restructure its for-profit arm as a public benefit corporation
     terms: [nonprofit]
     url: https://openai.com/index/why-our-structure-must-evolve-to-advance-our-mission/
-  - id: deepseek-shock
-    date: 2025-01-27
-    title: DeepSeek's R1 app tops the app charts and chip stocks fall
-    terms: [deepseek]
-    url: https://en.wikipedia.org/wiki/DeepSeek
   - id: gpt-5-launch
     date: 2025-08-07
     title: OpenAI releases GPT-5
@@ -92,6 +87,11 @@ events:
     title: A faulty CrowdStrike update causes a global IT outage
     terms: [crowdstrike]
     url: https://en.wikipedia.org/wiki/2024_CrowdStrike-related_IT_outages
+  - id: deepseek-shock
+    date: 2025-01-27
+    title: DeepSeek's R1 app tops the app charts and chip stocks fall
+    terms: [deepseek]
+    url: https://en.wikipedia.org/wiki/DeepSeek
   - id: liberation-day-tariffs
     date: 2025-04-02
     title: The United States announces broad import tariffs

@@ -78,7 +78,7 @@ What the numbers mean. *Recall* is the share of the 17 listed events for which s
 onset falls in the lag window and carries one of the event's keyword terms, so it measures
 whether a known story shows up as a flagged change within a week, not whether the flag
 explains it. Seven of the eleven detected events are matched by a volume spike only, and the
-event list holds mostly OpenAI news (12 of 17 events). The 0.318 signals per topic-month in
+event list holds mostly OpenAI news (11 of 17 events). The 0.318 signals per topic-month in
 total are an upper bound of the false-alarm rate: the event list is far from every change in
 the news, so signals it does not match are not necessarily false, and none was judged by a
 person. Cluster quality is low in absolute terms (silhouette 0.08, keyword coherence 0.04): the
@@ -456,18 +456,18 @@ can run the other pipeline commands too, for example
 `eval report --run NAME` writes `report.md` and its figures into `--out` (default
 `eval/report/`). The same run gives the same files. It measures:
 
-- **Known-event recall.** [eval/events.yaml](eval/events.yaml) lists 12 OpenAI events (from the
-  ChatGPT release on 2022-11-30 to the completed recapitalization on 2025-10-28), 5 other
+- **Known-event recall.** [eval/events.yaml](eval/events.yaml) lists 11 OpenAI events (from the
+  ChatGPT release on 2022-11-30 to the completed recapitalization on 2025-10-28), 6 other
   technology events (the Twitter acquisition, the FTX bankruptcy, the Silicon Valley Bank
-  collapse, the CrowdStrike outage, the April 2025 tariffs) and 2 negative events that should not
-  show as a shift (the EU AI Act entering into force, a major news event outside technology).
-  Each has its public date, a public reference URL and the keyword tokens of topics covering it.
-  A signal detects an event when its onset period overlaps the lag window (`--lag-min`,
-  `--lag-max`, default 0 to +7 days after the event) and one of the event's terms is among the
-  signal's keywords (the topic's keywords at the onset and the signal's attributed keywords).
-  Recall is reported per signal type and by any type, with a figure of recall against the
-  maximum lag. Negative events are listed with any signal that matches them and are left out of
-  recall.
+  collapse, the CrowdStrike outage, the DeepSeek R1 release, the April 2025 tariffs) and 2
+  negative events that should not show as a shift (the EU AI Act entering into force, a major
+  news event outside technology). Each has its public date, a public reference URL and the
+  keyword tokens of topics covering it. A signal detects an event when its onset period overlaps
+  the lag window (`--lag-min`, `--lag-max`, default 0 to +7 days after the event) and one of the
+  event's terms is among the signal's keywords (the topic's keywords at the onset and the
+  signal's attributed keywords). Recall is reported per signal type and by any type, with a
+  figure of recall against the maximum lag. Negative events are listed with any signal that
+  matches them and are left out of recall.
 - **Signal rate.** Signals per topic-month, per type: one topic tracked for one weekly period
   counts 7 / 30.44 topic-months. The event list is far from every change in the news, so this is
   an upper bound of the false-alarm rate, not the rate itself.
@@ -499,6 +499,9 @@ can run the other pipeline commands too, for example
   derived from it; `ingest` loads the user's own download into the user's own database.
   `llm-replay/` and `data/` are excluded from Git for that reason. The events file holds dates
   and links to public pages only, and an exported labelled sample holds IDs and article URLs.
+  The dataset card states an MIT licence, which can cover at most the uploader's compilation; the
+  article text remains the publisher's. This project is not affiliated with or endorsed by
+  TechCrunch.
 - **Demo corpus.** The articles in [demo/](demo/) are invented for this repository: every
   company, product, place and event in them is made up. They are released under the
   repository's licence, with their embeddings and recorded replies.

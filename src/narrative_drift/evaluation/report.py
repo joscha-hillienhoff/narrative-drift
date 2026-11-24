@@ -375,7 +375,7 @@ def render_markdown(report: EvaluationReport) -> str:
         f"Events from `{report.events_file}`; a signal detects an event when its onset period "
         f"overlaps the lag window ({report.window}) and one of the event's terms is among the "
         f"signal's keywords. {len(positives)} events count towards recall; {len(negatives)} "
-        "negative events are listed separately.",
+        f"negative {'event is' if len(negatives) == 1 else 'events are'} listed separately.",
         "",
         *_table(
             ["signal type", "events detected", "recall"],
