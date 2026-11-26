@@ -1,77 +1,228 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import * as fixtures from "./fixtures";
-import { mockApi, renderAt } from "./render";
+import { mockApi, normalise, renderAt } from "./render";
 
 const base = { "/runs": fixtures.runs };
+const topicIndex = {
+  "/runs/default/topic-index?keywords=0&limit=200&offset=0": fixtures.page(fixtures.topicIndex),
+};
+const timelineRoutes = {
+  ...base,
+  "/runs/default/summary": fixtures.runSummary,
+  "/runs/default/summary?since=2024-01-27&until=2024-01-27": fixtures.daySummary,
+  "/shifts?run=default&since=2024-01-01&until=2024-01-28&order=desc&limit=200&offset=0":
+    fixtures.page(fixtures.shifts),
+};
 
-describe("topic list", () => {
-  it("shows labels, keywords for unlabelled topics, sizes and links", async () => {
-    mockApi({
-      ...base,
-      "/runs/default/timeline": fixtures.timeline,
-      "/runs/default/topics?keywords=8&limit=50&offset=0": fixtures.topicList,
-    });
-    renderAt("/runs/default/topics");
+/** Wait until the API was asked for `path`, in any parameter order. */
+function expectRequested(requests: string[], path: string) {
+  return waitFor(() => expect(requests).toContain(normalise(path)));
+}
 
-    const labelled = await screen.findByRole("link", { name: "Solar panel recycling" });
-    expect(labelled).toHaveAttribute("href", "/runs/default/topics/3");
-    expect(screen.getByRole("link", { name: "drone, delivery, warehouse" })).toHaveAttribute(
-      "href",
-      "/runs/default/topics/7",
+describe("navigation", () => {
+  it("opens the timeline of the default run with the sections in the main navigation", async () => {
+    mockApi(timelineRoutes);
+    renderAt("/");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Timeline" })).toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual([
+      "Timeline",
+      "Shifts",
+      "Topics",
+      "Articles",
+      "Analyst",
+    ]);
+    expect(within(nav).getByRole("link", { name: "Timeline" })).toHaveAttribute(
+      "aria-current",
+      "page",
     );
-    expect(screen.getByText("42")).toBeInTheDocument();
-    expect(labelled.closest("ol")).toHaveTextContent("Retired");
-    expect(screen.getAllByText("solar panel")).not.toHaveLength(0);
-    expect(screen.getByText(/2 topics at 2024-01-22 to 2024-01-28/)).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Analyst" })).toHaveAttribute(
+      "href",
+      "/runs/default/analyst",
+    );
   });
 
-  it("asks for another checkpoint when there are no topics", async () => {
+  it("keeps earlier article and system paths working inside the current run", async () => {
     mockApi({
       ...base,
-      "/runs/default/timeline": fixtures.timeline,
-      "/runs/default/topics?status=retired&keywords=8&limit=50&offset=0": {
-        ...fixtures.topicList,
-        items: [],
-        total: 0,
-      },
+      "/runs/default/diagnostics": fixtures.runDiagnostics,
+      "/system/llm-usage": fixtures.llmUsage,
     });
-    renderAt("/runs/default/topics?status=retired");
+    renderAt("/system");
 
-    expect(await screen.findByText("No topics at this checkpoint")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Analyst dashboard" }),
+    ).toBeInTheDocument();
+  });
+
+  it("reports an unknown path", async () => {
+    mockApi(base);
+    renderAt("/nowhere");
+
+    expect(await screen.findByText(/not found/i)).toBeInTheDocument();
+  });
+});
+
+describe("timeline", () => {
+  it("summarises the newest day and links its topics and outliers to the articles", async () => {
+    mockApi(timelineRoutes);
+    renderAt("/runs/default/timeline");
+
+    const summary = (await screen.findByRole("heading", { name: "Period summary" })).closest(
+      "section",
+    )!;
+    expect(
+      await within(summary).findByText("9 articles in 2 topics in this period."),
+    ).toBeInTheDocument();
+    expect(within(summary).getByLabelText("Day")).toHaveValue("2024-01-27");
+    const frequency = within(summary).getByRole("list", { name: "Topic frequency" });
+    expect(
+      within(frequency)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Solar panel recycling5", "Topic 72"]);
+
+    await userEvent.click(within(frequency).getByRole("button", { name: /Topic 7/ }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "All articles" }),
+    ).toBeInTheDocument();
+  });
+
+  it("switches the summary to calendar weeks", async () => {
+    const { requests } = mockApi({
+      ...timelineRoutes,
+      "/runs/default/summary?since=2024-01-22&until=2024-01-28": fixtures.daySummary,
+    });
+    renderAt("/runs/default/timeline");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Weekly" }));
+    expect(await screen.findByLabelText("Calendar week")).toHaveValue("2024-W04");
+    await expectRequested(requests, "/runs/default/summary?since=2024-01-22&until=2024-01-28");
+    expect(await screen.findByText(/Week 4 · 22 Jan to 28 Jan 2024/)).toBeInTheDocument();
+  });
+
+  it("lists the shifts of the chosen period on a strip and as cards", async () => {
+    const { requests } = mockApi({
+      ...timelineRoutes,
+      "/shifts?run=default&since=2024-01-22&until=2024-01-28&order=desc&limit=200&offset=0":
+        fixtures.page([]),
+    });
+    renderAt("/runs/default/timeline");
+
+    const counters = await screen.findByRole("list", { name: "Shifts by type" });
+    expect(counters).toHaveTextContent("2 shifts");
+    expect(counters).toHaveTextContent("1 Drift");
+    expect(counters).toHaveTextContent("1 Birth");
+    expect(screen.getByRole("button", { name: "Year" })).toHaveAttribute("aria-pressed", "true");
+
+    const strip = screen.getByRole("list", { name: "Shifts in time order" });
+    const markers = within(strip).getAllByRole("button");
+    expect(markers[0]).toHaveAccessibleName("Birth of Solar panel recycling on 1 Jan 2024");
+    expect(markers[1]).toHaveAccessibleName("Drift of Solar panel recycling on 15 Jan 2024");
+
+    const cards = screen.getByRole("list", { name: "Shift cards" });
+    const first = within(cards).getAllByRole("link")[0]!;
+    expect(first).toHaveAttribute("href", "/runs/default/shifts/11");
+    expect(first).toHaveTextContent("Coverage moved from subsidies to storage.");
+    expect(first).toHaveTextContent("Narrative shift");
+
+    await userEvent.click(markers[1]!);
+    await waitFor(() => expect(first).toHaveClass("highlighted"));
+
+    await userEvent.click(screen.getByRole("button", { name: /Shifts as cards/ }));
+    expect(screen.queryByRole("list", { name: "Shift cards" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Week" }));
+    await expectRequested(
+      requests,
+      "/shifts?run=default&since=2024-01-22&until=2024-01-28&order=desc&limit=200&offset=0",
+    );
+    expect(await screen.findByText("No shifts match the chosen period.")).toBeInTheDocument();
+  });
+});
+
+describe("shift list", () => {
+  const list = "/shifts?run=default&order=desc&limit=20&offset=0";
+
+  it("lists shifts as cards and filters them by type, interpretation and text", async () => {
+    const { requests } = mockApi({
+      ...base,
+      ...topicIndex,
+      [list]: fixtures.page(fixtures.shifts),
+      "/shifts?run=default&type=drift&order=desc&limit=20&offset=0": fixtures.page([
+        fixtures.shiftSummary,
+      ]),
+      "/shifts?run=default&type=drift&classification=narrative_shift&order=desc&limit=20&offset=0":
+        fixtures.page([fixtures.shiftSummary]),
+      "/shifts?run=default&q=storage&type=drift&classification=narrative_shift&order=desc&limit=20&offset=0":
+        fixtures.page([]),
+    });
+    renderAt("/runs/default/shifts");
+
+    expect(await screen.findByText("2 shifts")).toBeInTheDocument();
+    const cards = screen.getByRole("list", { name: "Shifts" });
+    const links = within(cards).getAllByRole("link");
+    expect(links).toHaveLength(2);
+    expect(links[1]).toHaveTextContent("No interpretation");
+
+    await userEvent.click(screen.getByRole("button", { name: "Drift" }));
+    await expectRequested(requests, "/shifts?run=default&type=drift&order=desc&limit=20&offset=0");
+    await userEvent.click(screen.getByRole("button", { name: "Narrative shift" }));
+    await userEvent.type(screen.getByRole("searchbox"), "storage");
+
+    expect(await screen.findByText("No shifts found")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show all shifts" }));
+    await waitFor(() =>
+      expect(screen.getAllByRole("link", { name: /Solar panel recycling/ })).toHaveLength(2),
+    );
+  });
+
+  it("pages through long lists by number", async () => {
+    const { requests } = mockApi({
+      ...base,
+      ...topicIndex,
+      [list]: fixtures.page(fixtures.shifts, 45),
+      "/shifts?run=default&order=desc&limit=20&offset=40": fixtures.page(fixtures.shifts, 45),
+    });
+    renderAt("/runs/default/shifts");
+
+    const pages = await screen.findByRole("navigation", { name: "Pages" });
+    await userEvent.click(within(pages).getByRole("button", { name: "Page 3" }));
+    await expectRequested(requests, "/shifts?run=default&order=desc&limit=20&offset=40");
   });
 });
 
 describe("shift detail", () => {
-  it("shows the interpretation with its grounding, keyword changes, articles and cost", async () => {
+  it("shows the narrative before and after, the assessment, key figures and articles", async () => {
     mockApi({ ...base, "/shifts/11": fixtures.shiftDetail });
     renderAt("/runs/default/shifts/11");
 
-    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(
-      "Drift of Solar panel recycling",
+    const title = await screen.findByRole("heading", { level: 1 });
+    expect(within(title).getByRole("link", { name: "Solar panel recycling" })).toHaveAttribute(
+      "href",
+      "/runs/default/topics/3",
     );
-    expect(screen.getByText("Coverage moved from subsidies to storage.")).toBeInTheDocument();
+    expect(screen.getByText("15 January 2024 to 22 January 2024")).toBeInTheDocument();
     expect(screen.getByText("Articles discussed recycling subsidies.")).toBeInTheDocument();
-    expect(screen.getByText("Narrative shift")).toBeInTheDocument();
-    expect(screen.getByText("Low coverage")).toBeInTheDocument();
-    expect(screen.getByText("63%")).toBeInTheDocument();
-    expect(screen.getByText("not found")).toBeInTheDocument();
+    expect(screen.getByText("Articles discuss pairing panels with batteries.")).toBeInTheDocument();
+    expect(screen.getByText("The same companies, framed around storage.")).toBeInTheDocument();
+    expect(screen.getByText(/Low coverage 63%/)).toBeInTheDocument();
+    expect(screen.getByText("0.421")).toBeInTheDocument();
+    expect(screen.getByText("0.120 ± 0.050")).toBeInTheDocument();
 
-    const keywords = screen.getByRole("heading", { name: "Keyword changes" }).parentElement!;
-    const rows = within(keywords).getAllByRole("row");
-    expect(rows[1]).toHaveTextContent("battery storage");
-    expect(rows[1]).toHaveTextContent("Entered");
-    expect(rows[1]).toHaveTextContent("0.210 (#2)");
-    expect(rows[2]).toHaveTextContent("0.300 (#1)");
-
+    expect(screen.getByText("2 attributed articles")).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Example Labs pairs recycled panels with battery storage" }),
-    ).toHaveAttribute("href", "/articles/501");
-    expect(screen.getByText(/displacement 0.270/)).toBeInTheDocument();
-    expect(screen.getByText("$0.00042")).toBeInTheDocument();
-    expect(screen.getByText("1,200 in, 180 out")).toBeInTheDocument();
+      screen.getByRole("link", { name: /Example Labs pairs recycled panels/ }),
+    ).toHaveAttribute("href", "/runs/default/articles/501");
+    expect(screen.getByRole("link", { name: /Analytics/ })).toHaveAttribute(
+      "href",
+      "/runs/default/shifts/11/analytics",
+    );
   });
 
   it("reports a missing shift without offering a retry", async () => {
@@ -96,102 +247,274 @@ describe("shift detail", () => {
   });
 });
 
-describe("timeline", () => {
-  it("draws the largest topics with shift markers and filters by date and topic", async () => {
-    const { requests } = mockApi({
+describe("shift analytics", () => {
+  it("breaks the attributed articles down and shows the model internals", async () => {
+    mockApi({
       ...base,
-      "/runs/default/timeline": fixtures.timeline,
-      "/runs/default/timeline?since=2024-01-08": fixtures.timeline,
+      "/shifts/11": fixtures.shiftDetail,
+      "/runs/default/topics/3/diagnostics": fixtures.topicDiagnostics,
     });
-    renderAt("/runs/default/timeline");
+    renderAt("/runs/default/shifts/11/analytics");
 
-    const legend = await screen.findByRole("list", { name: "Topics" });
-    expect(within(legend).getByText("Solar panel recycling")).toBeInTheDocument();
-    expect(within(legend).getByText("Topic 7")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(
+      "Solar panel recycling",
+    );
+    expect(screen.getByText("Shift detected on 15 January 2024")).toBeInTheDocument();
+    expect(screen.getByText("3 days")).toBeInTheDocument();
+    expect(screen.getByText("16 Jan 2024 to 18 Jan 2024")).toBeInTheDocument();
+    const mix = screen.getByRole("list", { name: "Categories" });
     expect(
-      screen.getByRole("link", { name: "Drift of Solar panel recycling at 2024-01-15" }),
-    ).toHaveAttribute("href", "/runs/default/shifts/11");
+      within(mix)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Energy2", "Climate1"]);
 
-    await userEvent.click(screen.getByText("Topics (2 of 8)"));
-    await userEvent.click(screen.getByRole("checkbox", { name: /Topic 7/ }));
-    expect(within(legend).queryByText("Topic 7")).not.toBeInTheDocument();
-    expect(screen.getByText("Topics (1 of 8)")).toBeInTheDocument();
+    const keywords = screen
+      .getByRole("heading", { name: "Keyword attribution" })
+      .closest("section")!;
+    const rows = within(keywords).getAllByRole("row");
+    expect(rows[1]).toHaveTextContent("battery storage");
+    expect(rows[1]).toHaveTextContent("Entered");
+    expect(rows[1]).toHaveTextContent("- → 0.210");
+    expect(rows[2]).toHaveTextContent("#1 → #6");
 
-    await userEvent.type(screen.getByLabelText("From"), "2024-01-08");
-    await waitFor(() => expect(requests).toContain("/runs/default/timeline?since=2024-01-08"));
+    const grounding = screen
+      .getByRole("heading", { name: "Grounding of the interpretation" })
+      .closest("section")!;
+    expect(within(grounding).getByText("not found", { exact: false })).toBeInTheDocument();
+    expect(within(grounding).getByText("#1, #2")).toBeInTheDocument();
+    expect(within(grounding).getByText("$0.00042")).toBeInTheDocument();
+    expect(within(grounding).getByText("1,200 in, 180 out")).toBeInTheDocument();
+
+    expect(
+      await screen.findByRole("link", { name: "Recycled silicon finds a second market" }),
+    ).toHaveAttribute("href", "/runs/default/articles/601");
   });
 });
 
-describe("shift list", () => {
-  it("lists shifts and filters them by type", async () => {
+describe("topic list", () => {
+  const list = "/runs/default/topic-index?keywords=8&limit=20&offset=0";
+
+  it("shows topics as cards with status, keywords and figures", async () => {
+    mockApi({ ...base, [list]: fixtures.page(fixtures.topicIndex) });
+    renderAt("/runs/default/topics");
+
+    expect(await screen.findByText("2 topics")).toBeInTheDocument();
+    const labelled = screen.getByRole("link", { name: /Solar panel recycling/ });
+    expect(labelled).toHaveAttribute("href", "/runs/default/topics/3");
+    expect(labelled).toHaveTextContent("Active");
+    expect(labelled).toHaveTextContent("94");
+    const unlabelled = screen.getByRole("link", { name: /drone, delivery, warehouse/ });
+    expect(unlabelled).toHaveTextContent("Retired");
+    expect(unlabelled).toHaveTextContent("No description for this topic yet.");
+  });
+
+  it("filters by status and explains an empty result", async () => {
     const { requests } = mockApi({
       ...base,
-      "/shifts?run=default&order=desc&limit=50&offset=0": fixtures.shiftPage,
-      "/shifts?run=default&type=drift&order=desc&limit=50&offset=0": fixtures.shiftPage,
+      [list]: fixtures.page(fixtures.topicIndex),
+      "/runs/default/topic-index?status=retired&keywords=8&limit=20&offset=0": fixtures.page([]),
     });
-    renderAt("/runs/default/shifts");
+    renderAt("/runs/default/topics");
 
-    const row = (await screen.findByRole("link", { name: "2024-01-15" })).closest("tr")!;
-    expect(row).toHaveTextContent("Drift");
-    expect(row).toHaveTextContent("Solar panel recycling");
-    expect(row).toHaveTextContent("3.10");
-    expect(row).toHaveTextContent("Low coverage");
-
-    await userEvent.click(screen.getByRole("checkbox", { name: "Drift" }));
-    await waitFor(() =>
-      expect(requests).toContain("/shifts?run=default&type=drift&order=desc&limit=50&offset=0"),
+    await userEvent.click(await screen.findByRole("button", { name: "Retired" }));
+    await expectRequested(
+      requests,
+      "/runs/default/topic-index?status=retired&keywords=8&limit=20&offset=0",
     );
+    expect(await screen.findByText("No topics found")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(await screen.findByText("2 topics")).toBeInTheDocument();
   });
 });
 
 describe("topic detail", () => {
-  it("shows the label history and the checkpoints where keywords changed", async () => {
+  it("shows the topic's figures, label history and shifts", async () => {
     mockApi({
       ...base,
       "/runs/default/topics/3": fixtures.topicDetail,
-      "/shifts?run=default&topic_id=3&limit=200": fixtures.shiftPage,
+      "/shifts?run=default&topic_id=3&limit=200&offset=0": fixtures.page([
+        fixtures.birthSummary,
+        fixtures.shiftSummary,
+      ]),
     });
     renderAt("/runs/default/topics/3");
 
     expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(
       "Solar panel recycling",
     );
-    const history = screen.getByRole("heading", { name: "Keyword history" }).parentElement!;
-    expect(within(history).getByText("2024-01-15")).toBeInTheDocument();
-    expect(within(history).getByText("2024-01-01")).toBeInTheDocument();
-    expect(within(history).queryByText("2024-01-08")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "2024-01-15" })).toHaveAttribute(
+    expect(screen.getByText("94")).toBeInTheDocument();
+    expect(await screen.findByText("2", { selector: ".stat-value" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Articles per period/ })).toBeInTheDocument();
+
+    const labels = screen.getByRole("heading", { name: "Label history" }).closest("section")!;
+    const items = within(labels).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Solar panel recycling");
+    expect(items[0]).toHaveTextContent("Current");
+    expect(items[1]).toHaveTextContent("1 Jan 2024 to 15 Jan 2024");
+
+    const shifts = screen.getByRole("list", { name: "Shifts of this topic" });
+    expect(within(shifts).getAllByRole("link")[0]).toHaveAttribute(
       "href",
       "/runs/default/shifts/11",
+    );
+    expect(screen.getByRole("link", { name: /Analytics/ })).toHaveAttribute(
+      "href",
+      "/runs/default/topics/3/analytics",
     );
   });
 });
 
-describe("system page", () => {
-  it("shows counts, runs and the cost summary", async () => {
-    mockApi({ ...base, "/system": fixtures.system });
-    renderAt("/system");
-
-    expect(await screen.findByText("Version 0.1.0", { exact: false })).toBeInTheDocument();
-    expect(screen.getAllByText("1,200")).toHaveLength(2);
-    const costs = screen.getByRole("heading", { name: "LLM costs" }).parentElement!;
-    expect(within(costs).getByText("Total")).toBeInTheDocument();
-    expect(within(costs).getAllByText("$0.00")).toHaveLength(2);
-    const runsSection = screen.getByRole("heading", { name: "Runs" }).parentElement!;
-    expect(await within(runsSection).findByRole("link", { name: "default" })).toHaveAttribute(
-      "href",
-      "/runs/default/topics",
-    );
-  });
-
-  it("sends the start page to the default run", async () => {
+describe("topic analytics", () => {
+  it("shows stability figures, relabelling, driver articles and keyword history", async () => {
     mockApi({
       ...base,
-      "/runs/default/timeline": fixtures.timeline,
-      "/runs/default/topics?keywords=8&limit=50&offset=0": fixtures.topicList,
+      "/runs/default/topics/3": fixtures.topicDetail,
+      "/runs/default/topics/3/diagnostics": fixtures.topicDiagnostics,
     });
-    renderAt("/");
+    renderAt("/runs/default/topics/3/analytics");
 
-    expect(await screen.findByRole("heading", { name: "Topics" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(
+      "Solar panel recycling",
+    );
+    expect(screen.getByText("85%")).toBeInTheDocument();
+    expect(screen.getByText("relabelled below 50%")).toBeInTheDocument();
+
+    const relabels = screen.getByRole("heading", { name: "Relabelling" }).closest("section")!;
+    const items = within(relabels).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent('Replaced "Panel recycling start-ups"');
+    expect(items[0]).toHaveTextContent("42%");
+    expect(items[1]).toHaveTextContent("First label");
+
+    expect(
+      screen.getByRole("link", { name: "Recycled silicon finds a second market" }),
+    ).toHaveAttribute("href", "/runs/default/articles/601");
+
+    const history = (await screen.findByRole("heading", { name: "Keyword history" })).closest(
+      "section",
+    )!;
+    const changes = [...history.querySelectorAll("time")].map((time) => time.textContent);
+    expect(changes).toEqual(["15 Jan 2024", "1 Jan 2024"]);
+    expect(within(history).getByText("battery storage")).toHaveClass("chip-new");
+  });
+});
+
+describe("article list", () => {
+  const list = "/runs/default/articles?order=desc&limit=20&offset=0";
+
+  it("lists articles with their topic or outlier status", async () => {
+    mockApi({ ...base, ...topicIndex, [list]: fixtures.page(fixtures.runArticles) });
+    renderAt("/runs/default/articles");
+
+    expect(await screen.findByText("2 articles")).toBeInTheDocument();
+    const cards = screen.getByRole("list", { name: "Articles" });
+    const items = within(cards).getAllByRole("listitem");
+    expect(within(items[0]!).getByRole("link", { name: /Example Labs/ })).toHaveAttribute(
+      "href",
+      "/runs/default/articles/501",
+    );
+    expect(items[0]).toHaveTextContent("Solar panel recycling");
+    expect(items[1]).toHaveTextContent("Outlier");
+    expect(
+      within(items[1]!).getByRole("link", { name: /Open the original article/ }),
+    ).toHaveAttribute("href", "https://wire.example/odd");
+  });
+
+  it("takes its filters from the address and changes them", async () => {
+    const filtered =
+      "/runs/default/articles?topic_id=3&since=2024-01-15&until=2024-01-21&order=desc&limit=20&offset=0";
+    const { requests } = mockApi({
+      ...base,
+      ...topicIndex,
+      [filtered]: fixtures.page([fixtures.runArticles[0]!]),
+      "/runs/default/articles?outliers=true&since=2024-01-15&until=2024-01-21&order=desc&limit=20&offset=0":
+        fixtures.page([fixtures.runArticles[1]!]),
+    });
+    renderAt("/runs/default/articles?topic=3&since=2024-01-15&until=2024-01-21");
+
+    expect(await screen.findByText("1 article")).toBeInTheDocument();
+    expect(screen.getByLabelText("From")).toHaveValue("2024-01-15");
+    await waitFor(() => expect(screen.getByLabelText("Topic")).toHaveValue("3"));
+
+    await userEvent.selectOptions(screen.getByLabelText("Topic"), "");
+    await userEvent.click(screen.getByRole("button", { name: "Outliers only" }));
+    await expectRequested(
+      requests,
+      "/runs/default/articles?outliers=true&since=2024-01-15&until=2024-01-21&order=desc&limit=20&offset=0",
+    );
+    expect(await screen.findByText("A one-off story the model left alone")).toBeInTheDocument();
+  });
+});
+
+describe("article detail", () => {
+  it("shows the text, the topic in the run and the shifts the article is attributed to", async () => {
+    mockApi({
+      ...base,
+      "/articles/501": fixtures.article,
+      "/runs/default/articles/501": fixtures.assignment,
+      "/shifts?run=default&article_id=501&order=desc&limit=200&offset=0": fixtures.page([
+        fixtures.shiftSummary,
+      ]),
+    });
+    renderAt("/runs/default/articles/501");
+
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(
+      "Example Labs pairs recycled panels with battery storage",
+    );
+    expect(screen.getByText("16 Jan 2024, 09:00 UTC")).toBeInTheDocument();
+    expect(
+      screen.getByText("Example Labs announced a storage product built from recycled panels."),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: /^Solar panel recycling$/ })).toHaveAttribute(
+      "href",
+      "/runs/default/topics/3",
+    );
+    const shifts = await screen.findByRole("list", { name: "Shifts with this article" });
+    expect(within(shifts).getByRole("link")).toHaveAttribute("href", "/runs/default/shifts/11");
+  });
+
+  it("says when the run did not process the article", async () => {
+    mockApi({
+      ...base,
+      "/articles/501": fixtures.article,
+      "/shifts?run=default&article_id=501&order=desc&limit=200&offset=0": fixtures.page([]),
+    });
+    renderAt("/articles/501");
+
+    expect(await screen.findByText("This run did not process the article.")).toBeInTheDocument();
+    expect(screen.getByText("No shift is attributed to this article.")).toBeInTheDocument();
+  });
+});
+
+describe("analyst dashboard", () => {
+  it("shows run health figures, trends and the LLM usage ledger", async () => {
+    mockApi({
+      ...base,
+      "/runs/default/diagnostics": fixtures.runDiagnostics,
+      "/system/llm-usage": fixtures.llmUsage,
+    });
+    renderAt("/runs/default/analyst");
+
+    const tiles = (await screen.findByText("Latest checkpoint")).closest("dl")!;
+    expect(within(tiles).getByText("22 Jan 2024")).toBeInTheDocument();
+    expect(within(tiles).getByText("6%")).toBeInTheDocument();
+    expect(within(tiles).getByText("shifts in 4 periods")).toBeInTheDocument();
+    expect(await within(tiles).findByText("5K tokens · $0.0021 in total")).toBeInTheDocument();
+    expect(within(tiles).getByText("5")).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: /Keyword stability and label coverage/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Shift onsets per period/ })).toBeInTheDocument();
+
+    const ledger = screen.getByRole("heading", { name: /Token usage/ }).closest("section")!;
+    const rows = within(ledger).getAllByRole("row");
+    expect(rows[1]).toHaveTextContent("interpret");
+    expect(rows[2]).toHaveTextContent("topic label");
+    expect(rows.at(-1)).toHaveTextContent("Total");
+    expect(rows.at(-1)).toHaveTextContent("4,400");
+
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2024-01-15" } });
+    expect(await within(tiles).findByText("shifts in 2 periods")).toBeInTheDocument();
+    expect(within(tiles).getByText("1")).toBeInTheDocument();
   });
 });
