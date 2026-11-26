@@ -40,6 +40,10 @@ export interface RunSummary {
   checkpoints: number;
   first_period_start: string;
   last_period_end: string;
+  /** Last day of the latest period, `YYYY-MM-DD`. */
+  last_day: string;
+  /** When the latest checkpoint was written. */
+  updated_at: string;
   signals: number;
   interpreted_signals: number;
 }

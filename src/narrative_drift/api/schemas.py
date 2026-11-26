@@ -39,6 +39,8 @@ class RunSummary(BaseModel):
     checkpoints: int
     first_period_start: datetime
     last_period_end: datetime
+    last_day: date = Field(description="Last day of the run's latest period, the last processed.")
+    updated_at: datetime = Field(description="When the run's latest checkpoint was written.")
     signals: int
     interpreted_signals: int
 

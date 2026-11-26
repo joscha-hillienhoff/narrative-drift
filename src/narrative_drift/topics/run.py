@@ -44,6 +44,21 @@ def run_params(period: Period, model_name: str, config: TopicModelConfig) -> dic
     return {"period": period.value, "embedding_model": model_name, "config": config.to_dict()}
 
 
+def param_differences(
+    stored: dict[str, Any], current: dict[str, Any], prefix: str = ""
+) -> list[str]:
+    """Each parameter whose stored value differs from the current one, as `name: stored, now
+    current`, nested names joined with dots."""
+    differences = []
+    for key in sorted(stored.keys() | current.keys()):
+        old, new = stored.get(key), current.get(key)
+        if isinstance(old, dict) and isinstance(new, dict):
+            differences.extend(param_differences(old, new, f"{prefix}{key}."))
+        elif old != new:
+            differences.append(f"{prefix}{key}: {old!r}, now {new!r}")
+    return differences
+
+
 def _concat(batches: list[PeriodBatch]) -> PeriodBatch:
     return PeriodBatch(
         article_ids=[i for b in batches for i in b.article_ids],
@@ -70,7 +85,13 @@ def run_topics(
     params = run_params(period, model_name, config)
     report = RunReport()
     with engine.connect() as conn:
-        latest = store.latest_checkpoint(conn, run_name)
+        try:
+            latest = store.latest_checkpoint(conn, run_name)
+        except store.StateError as error:
+            raise TopicRunError(
+                f"the saved model state of run {run_name!r} cannot be loaded ({error}); "
+                "start a new run under another name"
+            ) from error
         ready = store.ready_range(conn, model_name)
     if ready is None:
         raise TopicRunError(
@@ -81,8 +102,9 @@ def run_topics(
     state: TopicModelState | None = None
     if latest is not None:
         if latest.params != params:
+            changes = "; ".join(param_differences(latest.params, params))
             raise TopicRunError(
-                f"run {run_name!r} was started with other parameters ({latest.params}); "
+                f"run {run_name!r} was started with other parameters ({changes}); "
                 "use a new run name to change them"
             )
         if since is not None:
