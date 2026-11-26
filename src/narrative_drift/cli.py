@@ -26,6 +26,7 @@ from narrative_drift.topics import quality
 from narrative_drift.topics.model import TopicModelConfig
 from narrative_drift.topics.periods import Period
 from narrative_drift.topics.run import TopicRunError, run_topics
+from narrative_drift.update import BRIEFING, INTERPRET, LABEL, LLM_STEPS, UpdateError, update_run
 from narrative_drift.user_topics import store as user_topic_store
 from narrative_drift.user_topics.run import SIGNAL_TYPES as USER_SIGNAL_TYPES
 from narrative_drift.user_topics.run import (
@@ -242,6 +243,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="request the days already briefed again and replace their briefings",
     )
 
+    update_parser = commands.add_parser(
+        "update",
+        help="continue a run from its saved state with the days after its latest checkpoint",
+    )
+    _add_llm_arguments(update_parser)
+    update_parser.add_argument(
+        "--until",
+        type=date.fromisoformat,
+        metavar="YYYY-MM-DD",
+        help="last day, inclusive (default: the last day with prepared articles, at most "
+        "yesterday in UTC)",
+    )
+    update_parser.add_argument(
+        f"--{LABEL}", action="store_true", help="then label the new topics with an LLM"
+    )
+    update_parser.add_argument(
+        f"--{INTERPRET}", action="store_true", help="then interpret the new shifts with an LLM"
+    )
+    update_parser.add_argument(
+        f"--{BRIEFING}",
+        action="store_true",
+        help="then write the daily briefings since the run's last one with an LLM",
+    )
+
     llm_parser = commands.add_parser("llm", help="inspect the LLM call ledger")
     llm_commands = llm_parser.add_subparsers(dest="llm_command", required=True, metavar="COMMAND")
     llm_commands.add_parser("costs", help="print calls, tokens and cost per provider and model")
@@ -367,6 +392,21 @@ def _add_llm_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--limit", type=_positive_int, metavar="N", help="stop after N requests")
 
 
+def _provider(args: argparse.Namespace, settings: Settings) -> providers.Provider:
+    key = settings.openrouter_api_key
+    provider = providers.make_provider(
+        args.provider or settings.llm_provider,
+        args.model or settings.llm_model,
+        replay_dir=settings.llm_replay_dir,
+        ollama_url=settings.ollama_url,
+        timeout=settings.llm_timeout_seconds,
+        openrouter_api_key=key.get_secret_value() if key else None,
+        record=args.record,
+    )
+    logger.info("provider %s, model %s", provider.name, provider.model)
+    return provider
+
+
 def _llm(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Settings) -> None:
     engine = sa.create_engine(settings.database_url)
     try:
@@ -374,17 +414,7 @@ def _llm(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Se
             with engine.connect() as conn:
                 print(ledger.format_costs(ledger.cost_summary(conn)))
             return
-        key = settings.openrouter_api_key
-        provider = providers.make_provider(
-            args.provider or settings.llm_provider,
-            args.model or settings.llm_model,
-            replay_dir=settings.llm_replay_dir,
-            ollama_url=settings.ollama_url,
-            timeout=settings.llm_timeout_seconds,
-            openrouter_api_key=key.get_secret_value() if key else None,
-            record=args.record,
-        )
-        logger.info("provider %s, model %s", provider.name, provider.model)
+        provider = _provider(args, settings)
         if args.command == "label":
             report = run_labels(engine, args.run, provider, limit=args.limit)
             _log_report("labels", report)
@@ -522,6 +552,37 @@ def _user_topics(
                 results = user_topic_store.run_results(conn, args.run)
             print(format_user_topics(topics, results))
     except UserTopicRunError as error:
+        parser.exit(1, f"narrative-drift: {error}\n")
+    finally:
+        engine.dispose()
+
+
+def _update(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Settings) -> None:
+    steps = tuple(step for step in LLM_STEPS if getattr(args, step))
+    engine = sa.create_engine(settings.database_url)
+    try:
+        report = update_run(
+            engine,
+            args.run,
+            settings.embedding_model,
+            TopicModelConfig(),
+            SignalConfig(),
+            UserTopicConfig(),
+            args.until,
+            _provider(args, settings) if steps else None,
+            steps,
+            args.limit,
+        )
+        logger.info("run %r is processed up to %s", args.run, report.last_day)
+    except (
+        UpdateError,
+        TopicRunError,
+        SignalRunError,
+        UserTopicRunError,
+        LLMRunError,
+        providers.ProviderConfigError,
+        providers.ProviderUnavailable,
+    ) as error:
         parser.exit(1, f"narrative-drift: {error}\n")
     finally:
         engine.dispose()
@@ -673,6 +734,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         _signals(parser, args, settings)
     elif args.command == "user-topics":
         _user_topics(parser, args, settings)
+    elif args.command == "update":
+        _update(parser, args, settings)
     elif args.command in ("label", "interpret", "briefing", "llm"):
         if args.command == "briefing" and args.since and args.until and args.since > args.until:
             parser.error("--since must not be after --until")

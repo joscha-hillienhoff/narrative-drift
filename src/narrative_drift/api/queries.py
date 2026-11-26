@@ -120,6 +120,7 @@ def runs(conn: sa.Connection, name: str | None = None) -> list[schemas.RunSummar
             sa.func.count().label("checkpoints"),
             sa.func.min(c.period_start).label("first_period_start"),
             sa.func.max(c.period_end).label("last_period_end"),
+            sa.func.max(c.created_at).label("updated_at"),
         )
         .group_by(c.run_name)
         .order_by(c.run_name)
@@ -154,6 +155,8 @@ def runs(conn: sa.Connection, name: str | None = None) -> list[schemas.RunSummar
             checkpoints=row.checkpoints,
             first_period_start=row.first_period_start,
             last_period_end=row.last_period_end,
+            last_day=row.last_period_end.date() - timedelta(days=1),
+            updated_at=row.updated_at,
             signals=signal_counts[row.run_name].signals if row.run_name in signal_counts else 0,
             interpreted_signals=(
                 signal_counts[row.run_name].interpreted if row.run_name in signal_counts else 0

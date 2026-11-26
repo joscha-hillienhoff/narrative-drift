@@ -80,6 +80,11 @@ class _Run:
     state: TopicModelState
 
 
+def result_params(config: UserTopicConfig, signal_config: SignalConfig) -> dict:
+    """The parameters stored with a user topic's results."""
+    return {"user_topics": config.to_dict(), "signals": signal_config.to_dict()}
+
+
 def run_user_topics(
     engine: sa.Engine,
     run_name: str,
@@ -105,7 +110,7 @@ def run_user_topics(
         )
         topics = store.list_topics(conn, topic_ids)
 
-    params = {"user_topics": config.to_dict(), "signals": signal_config.to_dict()}
+    params = result_params(config, signal_config)
     report = UserTopicReport()
     for topic in topics:
         results = _compute(engine, run, topic, config, signal_config, params)

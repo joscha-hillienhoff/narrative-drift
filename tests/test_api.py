@@ -103,7 +103,7 @@ def test_system_of_an_empty_database(engine: sa.Engine) -> None:
         assert _get(empty, "/shifts") == {"items": [], "total": 0, "limit": 50, "offset": 0}
 
 
-def test_runs(client: TestClient) -> None:
+def test_runs(client: TestClient, seeded: sa.Engine) -> None:
     runs = [schemas.RunSummary.model_validate(r) for r in _get(client, "/runs")]
     assert [run.name for run in runs] == [RUN]
     run = runs[0]
@@ -111,6 +111,10 @@ def test_runs(client: TestClient) -> None:
     assert (run.checkpoints, run.signals, run.interpreted_signals) == (WEEKS, 4, 2)
     assert run.first_period_start == FIRST_WEEK
     assert run.last_period_end == FIRST_WEEK + timedelta(weeks=WEEKS)
+    assert run.last_day == (FIRST_WEEK + timedelta(weeks=WEEKS, days=-1)).date()
+    with seeded.connect() as conn:
+        written = conn.execute(sa.text("SELECT max(created_at) FROM topic_checkpoints")).scalar()
+    assert run.updated_at == written
     assert _get(client, f"/runs/{RUN}") == runs[0].model_dump(mode="json")
     assert _get(client, "/runs/nope", 404) == {"detail": "run 'nope' not found"}
 

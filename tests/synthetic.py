@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+import sqlalchemy as sa
 
 from narrative_drift.ingest import Article
 from narrative_drift.topics.model import PeriodBatch
@@ -246,3 +247,49 @@ def shift_stream(
                 texts.append(" ".join(rng.choice(vocabulary, 4)) + " news market")
         batches.append(PeriodBatch(ids, np.array(vectors), texts))
     return batches
+
+
+def insert_shift_stream(
+    engine: sa.Engine, model_name: str, batches: list[PeriodBatch], first_week: int = 0
+) -> None:
+    """Write the articles of `batches`, one week each from week `first_week` of `FIRST_WEEK`,
+    straight into the database with their keyword text and their embedding from `model_name`."""
+    rows, vectors = [], {}
+    for week, batch in enumerate(batches, start=first_week):
+        for n, (article_id, text, vector) in enumerate(
+            zip(batch.article_ids, batch.keyword_texts, batch.embeddings, strict=True)
+        ):
+            url = f"https://news.example/shift/{article_id}"
+            title = f"Invented shift story {article_id}"
+            # Spread over the week, so that the last week is complete too.
+            published_at = FIRST_WEEK + timedelta(weeks=week, minutes=250 * n)
+            rows.append(
+                {
+                    "source": "synthetic",
+                    "url": url,
+                    "title": title,
+                    "title_key": title.lower(),
+                    "published_at": published_at,
+                    "body": text,
+                    "clean_text": text,
+                    "keyword_text": text,
+                    "content_hash": url,
+                }
+            )
+            vectors[url] = vector
+    articles = sa.table("articles", sa.column("id"), *(sa.column(name) for name in rows[0]))
+    with engine.begin() as conn:
+        conn.execute(sa.insert(articles), rows)
+        ids = conn.execute(
+            sa.select(articles.c.id, articles.c.url).where(articles.c.url.in_(list(vectors)))
+        ).all()
+        conn.execute(
+            sa.text(
+                "INSERT INTO article_embeddings (article_id, model_name, embedding) "
+                "VALUES (:id, :model, CAST(:embedding AS vector))"
+            ),
+            [
+                {"id": i, "model": model_name, "embedding": str(vectors[url].tolist())}
+                for i, url in ids
+            ],
+        )
