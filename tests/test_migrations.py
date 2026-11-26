@@ -22,6 +22,13 @@ TABLES = {
     "topic_labels",
     "shift_interpretations",
     "shift_interpretation_articles",
+    "user_topics",
+    "user_topic_runs",
+    "user_topic_articles",
+    "user_topic_states",
+    "user_topic_signals",
+    "user_topic_signal_articles",
+    "user_topic_signal_keywords",
 }
 
 

@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, distinct_on
 
 from narrative_drift import __version__
-from narrative_drift.api import schemas
+from narrative_drift.api import schemas, user_topics
 from narrative_drift.ingest import canonical_url
 from narrative_drift.llm import ledger
 from narrative_drift.llm.store import interpretation_articles, interpretations, topic_labels
@@ -942,4 +942,5 @@ def period_summary(
             )
             for row in per_topic
         ],
+        user_topics=user_topics.period_counts(conn, run, since, until),
     )

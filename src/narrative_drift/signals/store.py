@@ -190,12 +190,12 @@ def insert_signal(
         conn.execute(sa.insert(signal_articles), article_rows)
     if signal.keywords:
         conn.execute(
-            sa.insert(signal_keywords), [_keyword_row(signal_id, k) for k in signal.keywords]
+            sa.insert(signal_keywords), [keyword_row(signal_id, k) for k in signal.keywords]
         )
     return signal_id
 
 
-def _keyword_row(signal_id: int, change: KeywordChange) -> dict[str, Any]:
+def keyword_row(signal_id: int, change: KeywordChange) -> dict[str, Any]:
     return {
         "signal_id": signal_id,
         "term": change.term,

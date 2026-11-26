@@ -35,6 +35,40 @@ function rankChange(k: ShiftKeyword): string {
   return `${side(k.rank_before)} → ${side(k.rank_after)}`;
 }
 
+/** The keywords whose weight changed most between the compared periods, as a table. */
+export function KeywordChanges({ keywords }: { keywords: ShiftKeyword[] }) {
+  return keywords.length === 0 ? (
+    <Empty title="No keyword changes for this shift." />
+  ) : (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Keyword</th>
+            <th>Change</th>
+            <th className="num">Weight</th>
+            <th className="num">Rank</th>
+          </tr>
+        </thead>
+        <tbody>
+          {keywords.map((k) => (
+            <tr key={k.term}>
+              <td>
+                <strong>{term(k.term)}</strong>
+              </td>
+              <td>
+                <ChangeBadge change={k.change} />
+              </td>
+              <td className="num">{weightChange(k)}</td>
+              <td className="num">{rankChange(k)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function DriverTable({ diagnostics, run }: { diagnostics: TopicDiagnostics; run: string }) {
   if (diagnostics.drivers.length === 0) return <Empty title="No driver articles for this topic." />;
   return (
@@ -182,36 +216,7 @@ function Analytics({ shift }: { shift: ShiftDetail }) {
             <p className="note">
               Keywords whose c-TF-IDF weight changed most between the compared periods.
             </p>
-            {shift.keywords.length === 0 ? (
-              <Empty title="No keyword changes for this shift." />
-            ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Keyword</th>
-                      <th>Change</th>
-                      <th className="num">Weight</th>
-                      <th className="num">Rank</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {shift.keywords.map((k) => (
-                      <tr key={k.term}>
-                        <td>
-                          <strong>{term(k.term)}</strong>
-                        </td>
-                        <td>
-                          <ChangeBadge change={k.change} />
-                        </td>
-                        <td className="num">{weightChange(k)}</td>
-                        <td className="num">{rankChange(k)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            <KeywordChanges keywords={shift.keywords} />
           </Card>
           <Card eyebrow="Analyst insights" title="The signal in context">
             <div className="panel">

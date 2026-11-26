@@ -12,55 +12,12 @@ import {
 } from "../components/Bits";
 import { NO_INTERPRETATION } from "../components/ShiftCards";
 import { Async, Empty } from "../components/States";
-import { count, date, dateTime, decimal, topicName } from "../format";
+import { dateTime, date, topicName, count } from "../format";
 import { href } from "../routes";
+import { keyFigures } from "../shifts";
 import { useApi } from "../useApi";
 
 const NO_DESCRIPTION = "No description for this side of the shift.";
-
-/** The figures a signal was detected from, by type. */
-function keyFigures(shift: ShiftDetail): { label: string; value: string }[] {
-  const d = shift.details as Record<string, number | string | undefined>;
-  const number = (key: string, digits = 2) =>
-    typeof d[key] === "number" ? decimal(d[key] as number, digits) : "-";
-  const integer = (key: string) => (typeof d[key] === "number" ? count(d[key] as number) : "-");
-  const reference = shift.reference_period_start ? date(shift.reference_period_start, "long") : "-";
-  switch (shift.signal_type) {
-    case "drift":
-      return [
-        { label: "Centroid distance", value: number("distance", 3) },
-        {
-          label: "Usual distance (mean ± sd)",
-          value: `${number("mean", 3)} ± ${number("stddev", 3)}`,
-        },
-        { label: "Z-score", value: decimal(shift.score) },
-        { label: "Compared with", value: reference },
-      ];
-    case "volume":
-      return [
-        { label: "Articles in the period", value: integer("articles") },
-        { label: "Expected (mean ± sd)", value: `${number("mean", 1)} ± ${number("stddev", 1)}` },
-        { label: "Z-score", value: decimal(shift.score) },
-        {
-          label: "Direction",
-          value:
-            d.direction === "increase"
-              ? "Increase"
-              : d.direction === "decrease"
-                ? "Decrease"
-                : String(d.direction ?? "-"),
-        },
-      ];
-    case "birth":
-      return [{ label: "Articles in the first period", value: integer("articles") }];
-    case "death":
-      return [
-        { label: "Articles over its life", value: integer("articles") },
-        { label: "Periods tracked", value: integer("periods") },
-        { label: "Last period with articles", value: reference },
-      ];
-  }
-}
 
 function Shift({ shift }: { shift: ShiftDetail }) {
   const topic = topicName(shift.topic_id, shift.topic_label);

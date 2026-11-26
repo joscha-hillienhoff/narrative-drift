@@ -19,6 +19,16 @@ export function ClassificationBadge({ value }: { value: Classification | null })
   return <span className="badge badge-class">{classificationName(value)}</span>;
 }
 
+/** Marks a topic or shift that belongs to a user topic rather than to the topic model. */
+export function UserTopicBadge() {
+  return (
+    <span className="badge badge-user">
+      <span className="dot" aria-hidden="true" />
+      Your topic
+    </span>
+  );
+}
+
 export function StatusBadge({ status }: { status: TopicStatus }) {
   return (
     <span className={`badge status-${status}`}>

@@ -1,13 +1,18 @@
-"""The endpoints. Every one is a GET that only reads."""
+"""The endpoints. Every GET only reads, in a read-only transaction; the only writes are the
+definitions of user topics, whose results are recomputed in every run right after."""
 
 from collections.abc import Iterator
 from datetime import date
 from typing import Annotated, Literal, NoReturn
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 
-from narrative_drift.api import diagnostics, queries, schemas
+from narrative_drift.api import diagnostics, queries, schemas, user_topics
+from narrative_drift.signals.detect import SignalConfig
+from narrative_drift.user_topics import store as user_topic_store
+from narrative_drift.user_topics.matching import normalize_keywords
+from narrative_drift.user_topics.run import UserTopicConfig, run_user_topics
 
 router = APIRouter()
 
@@ -282,4 +287,148 @@ def get_article(article_id: BigintId, conn: Conn) -> schemas.Article:
     found = queries.article(conn, article_id=article_id)
     if found is None:
         _not_found(f"article {article_id}")
+    return found
+
+
+# --- user topics -----------------------------------------------------------------------------
+
+
+def _recompute(engine: sa.Engine, topic_id: int) -> None:
+    """Recompute a user topic's results in every run."""
+    with engine.connect() as conn:
+        names = [run.name for run in queries.runs(conn)]
+    for name in names:
+        run_user_topics(engine, name, UserTopicConfig(), SignalConfig(), [topic_id])
+
+
+def _duplicate(name: str) -> NoReturn:
+    raise HTTPException(status_code=409, detail=f"a user topic named {name!r} already exists")
+
+
+@router.get("/user-topics", tags=["user topics"])
+def list_user_topics(
+    conn: Conn,
+    run: Annotated[str | None, Query(description="Add each topic's results in this run.")] = None,
+    keywords: KeywordLimit = 8,
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> schemas.Page[schemas.UserTopicEntry]:
+    """Every user topic by name, with its results in `run` if one is given."""
+    if run is not None:
+        _require_run(conn, run)
+    return user_topics.entries(conn, run, keywords, limit, offset)
+
+
+@router.post("/user-topics", status_code=201, tags=["user topics"])
+def create_user_topic(body: schemas.UserTopicInput, request: Request) -> schemas.UserTopic:
+    """Create a user topic and compute its results in every run."""
+    engine: sa.Engine = request.app.state.engine
+    try:
+        with engine.begin() as conn:
+            created = user_topic_store.create_topic(
+                conn, body.name, body.description, normalize_keywords(body.keywords)
+            )
+    except user_topic_store.DuplicateName:
+        _duplicate(body.name)
+    _recompute(engine, created.id)
+    return user_topics.topic(created)
+
+
+@router.get("/user-topics/{topic_id}", tags=["user topics"])
+def get_user_topic(topic_id: BigintId, conn: Conn) -> schemas.UserTopic:
+    found = user_topic_store.get_topic(conn, topic_id)
+    if found is None:
+        _not_found(f"user topic {topic_id}")
+    return user_topics.topic(found)
+
+
+@router.put("/user-topics/{topic_id}", tags=["user topics"])
+def replace_user_topic(
+    topic_id: BigintId, body: schemas.UserTopicInput, request: Request
+) -> schemas.UserTopic:
+    """Replace a user topic's definition and recompute its results in every run."""
+    engine: sa.Engine = request.app.state.engine
+    try:
+        with engine.begin() as conn:
+            updated = user_topic_store.update_topic(
+                conn, topic_id, body.name, body.description, normalize_keywords(body.keywords)
+            )
+    except user_topic_store.DuplicateName:
+        _duplicate(body.name)
+    if updated is None:
+        _not_found(f"user topic {topic_id}")
+    _recompute(engine, topic_id)
+    return user_topics.topic(updated)
+
+
+@router.delete("/user-topics/{topic_id}", status_code=204, tags=["user topics"])
+def delete_user_topic(topic_id: BigintId, request: Request) -> Response:
+    """Delete a user topic with its results in every run."""
+    with request.app.state.engine.begin() as conn:
+        if not user_topic_store.delete_topic(conn, topic_id):
+            _not_found(f"user topic {topic_id}")
+    return Response(status_code=204)
+
+
+@router.get("/runs/{run}/user-topics/{topic_id}", tags=["user topics"])
+def get_user_topic_results(
+    run: str, topic_id: BigintId, conn: Conn, keywords: KeywordLimit = 10
+) -> schemas.UserTopicDetail:
+    """A user topic with its results and its state at every checkpoint of a run from its first
+    matched article on."""
+    _require_run(conn, run)
+    found = user_topics.detail(conn, run, topic_id, keywords)
+    if found is None:
+        _not_found(f"user topic {topic_id}")
+    return found
+
+
+@router.get("/runs/{run}/user-topics/{topic_id}/articles", tags=["user topics"])
+def list_user_topic_articles(
+    run: str,
+    topic_id: BigintId,
+    conn: Conn,
+    order: Annotated[
+        Literal["asc", "desc"], Query(description="Order by publication time.")
+    ] = "desc",
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> schemas.Page[schemas.UserTopicArticle]:
+    """The articles matched to a user topic in a run."""
+    _require_run(conn, run)
+    if user_topic_store.get_topic(conn, topic_id) is None:
+        _not_found(f"user topic {topic_id}")
+    return user_topics.matched_articles(conn, run, topic_id, order == "desc", limit, offset)
+
+
+@router.get("/user-topic-shifts", tags=["user topics"])
+def list_user_topic_shifts(
+    conn: Conn,
+    run: Annotated[str | None, Query(description="Only signals of this run.")] = None,
+    user_topic_id: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+    type: Annotated[
+        list[schemas.UserSignalType] | None,
+        Query(description="Only these types; repeat for several."),
+    ] = None,
+    since: Since = None,
+    until: Until = None,
+    order: Annotated[Literal["asc", "desc"], Query(description="Order by onset period.")] = "asc",
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> schemas.Page[schemas.UserShiftSummary]:
+    """Shift signals of user topics, filtered by the day their onset period starts."""
+    _check_range(since, until)
+    if run is not None:
+        _require_run(conn, run)
+    return user_topics.shifts(
+        conn, run, user_topic_id, type or [], since, until, order == "desc", limit, offset
+    )
+
+
+@router.get("/user-topic-shifts/{signal_id}", tags=["user topics"])
+def get_user_topic_shift(signal_id: BigintId, conn: Conn) -> schemas.UserShiftDetail:
+    """A user-topic signal with its keyword changes and attributed articles."""
+    found = user_topics.shift(conn, signal_id)
+    if found is None:
+        _not_found(f"user topic shift {signal_id}")
     return found

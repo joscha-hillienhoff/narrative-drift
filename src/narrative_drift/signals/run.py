@@ -73,7 +73,7 @@ def run_signals(
         logger.info("all %d checkpoints of run %r are processed", len(run), run_name)
         return report
 
-    period_index = _period_indices(run)
+    period_index = period_indices(run)
     with engine.connect() as conn:
         state = store.model_state(conn, run[-1].id)
         rows = store.topic_rows(conn, ids)
@@ -116,7 +116,7 @@ def run_signals(
     return report
 
 
-def _period_indices(run: list[store.RunCheckpoint]) -> dict[int, int]:
+def period_indices(run: list[store.RunCheckpoint]) -> dict[int, int]:
     """Period number of each checkpoint, counted from the run's first period."""
     period = Period(run[0].params["period"])
     last_day = period.next_start(run[-1].period_start) - timedelta(days=1)

@@ -1,9 +1,9 @@
-"""Response models of the read API; they appear in the generated OpenAPI schema."""
+"""Request and response models of the API; they appear in the generated OpenAPI schema."""
 
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 SignalType = Literal["birth", "death", "volume", "drift"]
 TopicStatus = Literal["active", "retired"]
@@ -306,6 +306,12 @@ class TopicCount(BaseModel):
     article_count: int
 
 
+class UserTopicCount(BaseModel):
+    user_topic_id: int
+    name: str
+    article_count: int
+
+
 class PeriodSummary(BaseModel):
     """Articles of a run published within a range of days."""
 
@@ -316,6 +322,9 @@ class PeriodSummary(BaseModel):
     outliers: int
     topics: list[TopicCount] = Field(
         description="Topics with articles in the range, largest first."
+    )
+    user_topics: list[UserTopicCount] = Field(
+        description="User topics with matched articles in the range, largest first."
     )
 
 
@@ -412,3 +421,110 @@ class LLMUsageRow(BaseModel):
     output_tokens: int
     cost_usd: float = Field(description="Sum over the calls whose cost is known.")
     unpriced: int
+
+
+# --- user topics -----------------------------------------------------------------------------
+
+UserSignalType = Literal["volume", "drift"]
+_Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+
+
+class UserTopicInput(BaseModel):
+    """A user topic's definition, as it is created or replaced."""
+
+    name: _Name
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+    keywords: list[_Name] = Field(
+        min_length=1,
+        max_length=20,
+        description="Words or phrases; an article containing one, ignoring case, matches.",
+    )
+
+
+class UserTopic(BaseModel):
+    """A topic defined by a user, independent of any run."""
+
+    id: int
+    name: str
+    description: str
+    keywords: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+class UserTopicResult(BaseModel):
+    """The figures of a user topic's results in a run."""
+
+    run: str
+    keyword_articles: int = Field(description="Articles of the run containing a keyword.")
+    matched_articles: int = Field(description="Keyword articles and those close to their seed.")
+    threshold: float | None = Field(
+        description="Cosine distance to the seed up to which articles match; null without a seed."
+    )
+    shifts: int
+    first_period_start: datetime | None = Field(description="Start of the first matched period.")
+    last_period_start: datetime | None = Field(
+        description="Start of the latest period with matched articles."
+    )
+    keywords: list[Keyword] = Field(description="Keywords at the latest checkpoint.")
+    computed_at: datetime
+
+
+class UserTopicEntry(UserTopic):
+    result: UserTopicResult | None = Field(
+        description="Results in the requested run; null without `run` or before they are computed."
+    )
+
+
+class UserTopicPoint(BaseModel):
+    checkpoint_id: int
+    period_start: datetime
+    period_end: datetime
+    article_count: int = Field(description="Articles matched in this period.")
+    window_articles: int = Field(description="Articles matched in the trailing window.")
+    mean_distance: float | None = Field(
+        description="Mean distance of the window's articles to the seed."
+    )
+    keywords: list[Keyword] = Field(description="Keywords of the window's articles.")
+
+
+class UserTopicDetail(BaseModel):
+    topic: UserTopic
+    result: UserTopicResult | None = Field(description="Null before it is computed in the run.")
+    history: list[UserTopicPoint] = Field(description="Every checkpoint from the first match on.")
+
+
+class UserTopicArticle(BaseModel):
+    """An article matched to a user topic in a run."""
+
+    id: int
+    source: str
+    url: str
+    title: str
+    published_at: datetime
+    excerpt: str | None = Field(description="The source's description, else the start of the text.")
+    checkpoint_id: int
+    distance: float = Field(description="Cosine distance to the user topic's seed.")
+    keyword_hit: bool = Field(description="Whether the article contains one of the keywords.")
+
+
+class UserShiftSummary(BaseModel):
+    id: int
+    run: str
+    user_topic_id: int
+    user_topic_name: str
+    signal_type: UserSignalType
+    score: float
+    checkpoint_id: int
+    period_start: datetime = Field(description="Start of the onset period.")
+    last_period_start: datetime = Field(description="Start of the latest period of the episode.")
+
+
+class UserShiftDetail(UserShiftSummary):
+    reference_checkpoint_id: int | None
+    reference_period_start: datetime | None
+    details: dict[str, Any] = Field(description="Type-specific figures; see docs/schema.md.")
+    keywords: list[ShiftKeyword]
+    articles: list[ShiftArticle] = Field(
+        description="Matched articles of the signal's window that explain it best."
+    )
