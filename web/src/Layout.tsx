@@ -8,6 +8,7 @@ import { useApi } from "./useApi";
 
 const SECTIONS = [
   { section: "timeline", label: "Timeline", to: href.timeline },
+  { section: "briefings", label: "Briefing", to: href.briefings },
   { section: "shifts", label: "Shifts", to: href.shifts },
   { section: "topics", label: "Topics", to: href.topics },
   { section: "user-topics", label: "Your topics", to: href.userTopics },

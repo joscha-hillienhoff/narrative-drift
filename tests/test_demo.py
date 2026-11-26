@@ -45,6 +45,13 @@ def test_demo_runs_offline_and_finds_the_injected_events(
     # Every prompt of the demo has a recorded reply.
     assert "labels: 134 stored, 0 failed" in caplog.text
     assert "interpretations: 96 stored, 0 failed" in caplog.text
+    assert "briefings 2024-11-18 to 2024-11-24: 7 stored, 0 failed" in caplog.text
+    assert "briefings 2025-03-24 to 2025-03-30: 7 stored, 0 failed" in caplog.text
+    with engine.connect() as conn:
+        flagged = conn.execute(
+            sa.text("SELECT count(*) FROM daily_briefings WHERE low_grounding")
+        ).scalar_one()
+    assert flagged == 0
     assert "user topics: 2 added, 2 computed" in caplog.text
     user_shifts = _user_shifts(engine)
 
@@ -54,6 +61,7 @@ def test_demo_runs_offline_and_finds_the_injected_events(
     assert "4025 articles, 0 newly inserted" in caplog.text
     assert "topics: 0 periods processed" in caplog.text
     assert "labels: 0 stored, 0 failed" in caplog.text
+    assert "briefings 2025-03-24 to 2025-03-30: 0 stored, 0 failed" in caplog.text
     assert "user topics: 0 added, 2 computed" in caplog.text
     assert _user_shifts(engine) == user_shifts
 

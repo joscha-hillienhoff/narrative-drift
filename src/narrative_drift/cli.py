@@ -14,6 +14,7 @@ from narrative_drift import __version__, db, demo, embed, keywords
 from narrative_drift.config import Settings
 from narrative_drift.ingest import ingest
 from narrative_drift.llm import ledger, providers
+from narrative_drift.llm.briefing import run_briefings
 from narrative_drift.llm.calls import CallReport, LLMRunError
 from narrative_drift.llm.interpret import run_interpretations
 from narrative_drift.llm.labels import run_labels
@@ -219,6 +220,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="only signals of this type; repeat for several (default: all)",
     )
 
+    briefing_parser = commands.add_parser(
+        "briefing", help="generate missing daily briefings of a run with an LLM"
+    )
+    _add_llm_arguments(briefing_parser)
+    briefing_parser.add_argument(
+        "--since",
+        type=date.fromisoformat,
+        metavar="YYYY-MM-DD",
+        help="first day, inclusive (default: the first day of the run's latest period)",
+    )
+    briefing_parser.add_argument(
+        "--until",
+        type=date.fromisoformat,
+        metavar="YYYY-MM-DD",
+        help="last day, inclusive (default: the last day of the run's latest period)",
+    )
+    briefing_parser.add_argument(
+        "--regenerate",
+        action="store_true",
+        help="request the days already briefed again and replace their briefings",
+    )
+
     llm_parser = commands.add_parser("llm", help="inspect the LLM call ledger")
     llm_commands = llm_parser.add_subparsers(dest="llm_command", required=True, metavar="COMMAND")
     llm_commands.add_parser("costs", help="print calls, tokens and cost per provider and model")
@@ -365,6 +388,17 @@ def _llm(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Se
         if args.command == "label":
             report = run_labels(engine, args.run, provider, limit=args.limit)
             _log_report("labels", report)
+        elif args.command == "briefing":
+            report = run_briefings(
+                engine,
+                args.run,
+                provider,
+                args.since,
+                args.until,
+                regenerate=args.regenerate,
+                limit=args.limit,
+            )
+            _log_report("briefings", report)
         else:
             types = args.types or list(SIGNAL_TYPES)
             report = run_interpretations(engine, args.run, provider, types, limit=args.limit)
@@ -639,7 +673,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         _signals(parser, args, settings)
     elif args.command == "user-topics":
         _user_topics(parser, args, settings)
-    elif args.command in ("label", "interpret", "llm"):
+    elif args.command in ("label", "interpret", "briefing", "llm"):
+        if args.command == "briefing" and args.since and args.until and args.since > args.until:
+            parser.error("--since must not be after --until")
         _llm(parser, args, settings)
     elif args.command == "eval":
         _eval(parser, args, settings)

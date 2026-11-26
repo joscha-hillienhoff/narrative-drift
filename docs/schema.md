@@ -5,7 +5,8 @@ managed by Alembic migrations in `src/narrative_drift/migrations/versions/`; the
 revision `0001`, `0002` adds source metadata to `articles`, `0003` adds keyword text, topic
 status and macro cluster, and topic assignments, `0004` adds shift-signal episodes with their
 attributed articles and keywords, `0005` adds topic labels, shift interpretations and the
-ledger's latency and cache hits, and `0006` adds user topics with their results. Apply them with `narrative-drift db upgrade`.
+ledger's latency and cache hits, `0006` adds user topics with their results, and `0007` adds
+daily briefings. Apply them with `narrative-drift db upgrade`.
 
 | table | one row per | written by |
 |---|---|---|
@@ -29,6 +30,8 @@ ledger's latency and cache hits, and `0006` adds user topics with their results.
 | `user_topic_signals` | detected shift of a user topic | user topics |
 | `user_topic_signal_articles` | article attributed to a user topic's signal | user topics |
 | `user_topic_signal_keywords` | keyword change attributed to a user topic's signal | user topics |
+| `daily_briefings` | briefing of a day in a run | daily briefing |
+| `daily_briefing_items` | topic, user topic, shift or outlier shown in a briefing's prompt | daily briefing |
 
 ## `articles`
 
@@ -126,7 +129,7 @@ keywords as `entered`, a death its last keywords as `left`. Rows are deleted wit
 
 Ledger of every LLM request that got an answer, including answers that could not be used:
 `provider` (`replay`, `ollama` or `openrouter`), `model`, `prompt_version`, `purpose`
-(`topic_label` or `interpret_<signal type>`), `input_tokens` and `output_tokens` as reported by
+(`topic_label`, `interpret_<signal type>` or `daily_briefing`), `input_tokens` and `output_tokens` as reported by
 the backend (as recorded, for a replayed reply), `cost_usd` (zero for replay and Ollama; null
 when a paid backend reported no cost), `latency_ms` and `cache_hit` (true when the reply came
 from a replay file rather than a model). Token counts and cost must be non-negative.
@@ -208,3 +211,27 @@ The shifts of user topics, shaped like `shift_signals`, `shift_signal_articles` 
 `shift_signal_keywords` with `user_topic_id` in place of `topic_id`. Only `volume` and `drift`
 occur, unique on `(user_topic_id, checkpoint_id, signal_type)`; their candidates are the topic's
 matched articles, and `distance` is measured to the user topic's centroid in the run's PCA space.
+
+## `daily_briefings`
+
+One row per day of a run, unique on `(checkpoint_id, day)`, where `checkpoint_id` is the
+checkpoint whose period contains `day`. `headline`, `news_overview`, `shifts_summary` and
+`outliers_summary` are the model's text. `article_count` and `outlier_count` are the day's
+articles and the outliers among them. The prompt gives every input a reference, and the reply
+names those it mentions; `unknown_references` counts the names that were not in the prompt, and
+`low_grounding` is true when there is one or when the reply names none. `llm_call_id` references
+the ledger row. Rows are deleted with their checkpoint, and `signals run --recompute` deletes
+those of its run.
+
+## `daily_briefing_items`
+
+Primary key `(briefing_id, kind, rank)`: an input of a briefing's prompt, where `rank` is the
+number of its reference (`T3` is rank 3 of a `topic` or a `user_topic`, `S2` rank 2 of a `shift`
+or a `user_shift`). `kind` is `topic` (with `topic_id` and its `article_count` that day),
+`user_topic` (with `user_topic_id` and its matched `article_count` that day), `shift` (with
+`signal_id`, an interpreted signal whose onset period overlaps the 7 days up to the briefing's
+day), `user_shift` (a user topic's signal in that window, kept by its natural key
+`user_topic_id`, `shift_checkpoint_id` and `signal_type`, since recomputing a user topic replaces
+its signals) or `outlier` (with `article_id`); the other reference columns are null. `cited` is
+true when the reply names the item. Rows are deleted with their briefing, signal, user topic,
+checkpoint or article.

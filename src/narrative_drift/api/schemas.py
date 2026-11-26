@@ -528,3 +528,69 @@ class UserShiftDetail(UserShiftSummary):
     articles: list[ShiftArticle] = Field(
         description="Matched articles of the signal's window that explain it best."
     )
+
+
+# --- daily briefings -------------------------------------------------------------------------
+
+
+class BriefingSummary(BaseModel):
+    day: date
+    headline: str
+    article_count: int = Field(description="Articles of the run published on the day.")
+    outlier_count: int
+    low_grounding: bool = Field(
+        description="The reply named an input the prompt did not contain, or none of its inputs."
+    )
+
+
+class BriefingTopic(BaseModel):
+    """A detected topic (`topic_id`) or a user topic (`user_topic_id`) among the day's most
+    active."""
+
+    rank: int
+    topic_id: int | None
+    user_topic_id: int | None
+    label: str | None = Field(
+        description="A detected topic's label in effect at the briefing's checkpoint, or the user "
+        "topic's name."
+    )
+    article_count: int = Field(description="Articles of the topic published on the day.")
+    cited: bool = Field(description="The briefing names this input as one it mentions.")
+
+
+class BriefingShift(ShiftSummary):
+    rank: int
+    cited: bool
+
+
+class BriefingUserShift(UserShiftSummary):
+    rank: int
+    cited: bool
+
+
+class BriefingArticle(BaseModel):
+    rank: int
+    article_id: int
+    title: str
+    published_at: datetime
+    cited: bool
+
+
+class BriefingDetail(BriefingSummary):
+    run: str
+    checkpoint: CheckpointRef = Field(description="The checkpoint whose period holds the day.")
+    news_overview: str
+    shifts_summary: str
+    outliers_summary: str
+    unknown_references: int = Field(
+        description="References in the reply that the prompt did not contain."
+    )
+    created_at: datetime
+    topics: list[BriefingTopic] = Field(description="The day's most active topics, the input.")
+    shifts: list[BriefingShift | BriefingUserShift] = Field(
+        description="Shifts of the trailing window in prompt order: interpreted shifts of "
+        "detected topics and shifts of user topics. A user topic's shift that is no longer "
+        "detected after the topic was recomputed is left out."
+    )
+    outliers: list[BriefingArticle] = Field(description="The day's outliers shown to the model.")
+    llm_call: LLMCall

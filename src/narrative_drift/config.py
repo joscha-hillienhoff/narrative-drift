@@ -33,8 +33,8 @@ class Settings(BaseSettings):
     """Input tokens per article; the rest of a long article is cut off."""
 
     llm_provider: Literal["replay", "ollama", "openrouter"] = "replay"
-    """Backend of `label` and `interpret`. `openrouter` is paid and needs `llm_model` and
-    `OPENROUTER_API_KEY`."""
+    """Backend of `label`, `interpret` and `briefing`. `openrouter` is paid and needs `llm_model`
+    and `OPENROUTER_API_KEY`."""
 
     llm_model: str | None = None
     """Model name; defaults to `hand-written` for replay and `llama3.2:3b` for Ollama."""

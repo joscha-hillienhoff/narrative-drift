@@ -218,6 +218,32 @@ def get_article_assignment(run: str, article_id: BigintId, conn: Conn) -> schema
     return found
 
 
+@router.get("/runs/{run}/briefings", tags=["briefings"])
+def list_briefings(
+    run: str,
+    conn: Conn,
+    since: Since = None,
+    until: Until = None,
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> schemas.Page[schemas.BriefingSummary]:
+    """The run's daily briefings, newest first, filtered by their day."""
+    _check_range(since, until)
+    _require_run(conn, run)
+    return queries.briefings(conn, run, since, until, limit, offset)
+
+
+@router.get("/runs/{run}/briefings/{day}", tags=["briefings"])
+def get_briefing(run: str, day: date, conn: Conn) -> schemas.BriefingDetail:
+    """The daily briefing of a day (`YYYY-MM-DD`) with the topics, shifts and outlier articles
+    it was written from, and its LLM call."""
+    found = queries.briefing(conn, run, day)
+    if found is None:
+        _require_run(conn, run)
+        _not_found(f"briefing of {day} in run {run!r}")
+    return found
+
+
 @router.get("/shifts", tags=["shifts"])
 def list_shifts(
     conn: Conn,

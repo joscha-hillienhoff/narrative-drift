@@ -2,14 +2,16 @@
 
 The corpus (`demo/corpus.parquet`) holds invented articles with injected shifts and their
 embeddings, computed once with the model named in the file's metadata, so no model is loaded
-and nothing is downloaded. Labels and interpretations come from the replies recorded for this
-corpus in `demo/llm-replay` through the `replay` provider, at no cost. The example user topics
-in `demo/user_topics.yaml` are added when missing and matched against the run. Every step
-processes only what is missing, so the demo can be re-run on the same database.
+and nothing is downloaded. The example user topics in `demo/user_topics.yaml` are added when
+missing and matched against the run. Labels, interpretations and the daily briefings of two
+weeks come from the replies recorded for this corpus in `demo/llm-replay` through the `replay`
+provider, at no cost. Every step processes only what is missing, so the demo can be re-run on
+the same database.
 """
 
 import logging
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +23,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from narrative_drift import keywords
 from narrative_drift.ingest import Article, canonical_url, ingest
+from narrative_drift.llm.briefing import run_briefings
 from narrative_drift.llm.interpret import run_interpretations
 from narrative_drift.llm.labels import run_labels
 from narrative_drift.llm.providers import ReplayProvider
@@ -44,6 +47,11 @@ REPLAY_MODEL = "demo-fixture"
 the demo runs."""
 RUN_NAME = "demo"
 SOURCE = "synthetic"
+BRIEFING_WEEKS = (
+    (date(2024, 11, 18), date(2024, 11, 24)),
+    (date(2025, 3, 24), date(2025, 3, 30)),
+)
+"""Days with a daily briefing: the week the invented exchange collapses, and the last week."""
 
 _articles = sa.table("articles", sa.column("id", sa.BigInteger), sa.column("url", sa.Text))
 _embeddings = sa.table(
@@ -125,7 +133,8 @@ def add_user_topics(engine: sa.Engine, path: Path) -> int:
 
 
 def run_demo(engine: sa.Engine, fixture_dir: Path = FIXTURE_DIR) -> None:
-    """Load the corpus and run keywords, topics, signals, labels and interpretations on it."""
+    """Load the corpus and run keywords, topics, signals, user topics, labels, interpretations
+    and daily briefings on it."""
     corpus = read_corpus(fixture_dir / CORPUS_FILE)
     inserted = load_corpus(engine, corpus)
     logger.info("corpus: %d articles, %d newly inserted", len(corpus.articles), inserted)
@@ -155,3 +164,12 @@ def run_demo(engine: sa.Engine, fixture_dir: Path = FIXTURE_DIR) -> None:
     logger.info(
         "interpretations: %d stored, %d failed", interpretations.stored, interpretations.failed
     )
+    for since, until in BRIEFING_WEEKS:
+        briefings = run_briefings(engine, RUN_NAME, provider, since, until)
+        logger.info(
+            "briefings %s to %s: %d stored, %d failed",
+            since,
+            until,
+            briefings.stored,
+            briefings.failed,
+        )

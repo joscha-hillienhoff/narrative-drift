@@ -5,10 +5,11 @@ clusters articles into topics as they arrive (DenStream on sentence embeddings, 
 keywords), tracks each topic's volume, vocabulary and semantic centroid, and flags births,
 deaths, volume spikes and centroid drift. Each flag is traced back to the articles and keywords
 that caused it. An optional LLM layer turns each flagged shift into a short before/after
-explanation, checks that the terms it cites really appear in the attributed articles, and
-records the token cost of every call. Users can also define topics of their own by a name and
-keywords; each run matches articles to them and flags their volume spikes and drift the same
-way. It runs on a public TechCrunch dataset that each user
+explanation, checks that the terms it cites really appear in the attributed articles, writes a
+daily briefing of each day's news, shifts and outliers, and records the token cost of every
+call. Users can also define topics of their own by a name and keywords; each run matches
+articles to them and flags their volume spikes and drift the same way, and the daily briefing
+covers them too. It runs on a public TechCrunch dataset that each user
 downloads, and `make demo` runs the whole pipeline offline on a small synthetic corpus, with no
 download and no API key.
 
@@ -43,6 +44,8 @@ the numbers are a check that the pipeline works end to end, not a benchmark.
 | Shift detail | Topics |
 |---|---|
 | ![A drift signal with the narrative before and after, the model's assessment and its key figures](docs/screenshots/shift.png) | ![The topics of the demo run as cards with status, keywords and figures](docs/screenshots/topics.png) |
+
+![The daily briefing of the day the demo's invented exchange collapses: the headline, the day's news with its most active topics, among them a user topic, and the history of earlier briefings](docs/screenshots/briefing.png)
 
 ![Topic management: the demo's two user topics with their matched articles and shifts, and the detected topics as suggestions](docs/screenshots/user-topics.png)
 
@@ -102,7 +105,7 @@ flowchart LR
     emb --> topics[streaming topic model<br/>DenStream + c-TF-IDF,<br/>one checkpoint per period]
     topics --> signals[shift signals<br/>birth, death, volume, drift<br/>+ article and keyword attribution]
     topics --> user[user topics<br/>keyword and embedding match,<br/>volume and drift]
-    signals --> llm[LLM layer, optional<br/>labels and interpretations,<br/>grounding check, cost ledger]
+    signals --> llm[LLM layer, optional<br/>labels, interpretations, daily briefings,<br/>grounding check, cost ledger]
     topics --> db[(PostgreSQL<br/>+ pgvector)]
     signals --> db
     user --> db
@@ -129,7 +132,8 @@ make demo-down     # removes the demo's containers and database
 It starts a throwaway database next to the app image ([demo/compose.yaml](demo/compose.yaml)),
 then `narrative-drift demo` loads the corpus and runs every step: keywords, the weekly topic
 model, signals, the example user topics in [demo/user_topics.yaml](demo/user_topics.yaml), topic
-labels and interpretations. It takes about a minute after the image is
+labels, interpretations and the daily briefings of two weeks (the week the invented exchange
+collapses and the last week of the corpus). It takes about a minute after the image is
 built; the API and the UI are then served on port 8000 (`DEMO_PORT` changes it). The same
 command runs against any database without Docker: `uv run narrative-drift demo`.
 
@@ -142,9 +146,9 @@ coverage stopping, an exchange collapsing into bankruptcy, and a one-week outage
 were embedded once with `BAAI/bge-small-en-v1.5` at its pinned revision, and the embeddings are
 stored with the text, so the demo loads no model.
 
-The demo's labels and interpretations are replayed from [demo/llm-replay](demo/llm-replay)
-through the `replay` provider: replies written once for the prompts this corpus produces, under
-the model name `demo-fixture`. No model runs during the demo and nothing is billed; the ledger
+The demo's labels, interpretations and briefings are replayed from
+[demo/llm-replay](demo/llm-replay) through the `replay` provider: replies written once by hand
+for the prompts this corpus produces, under the model name `demo-fixture`. No model runs during the demo and nothing is billed; the ledger
 records every call at zero tokens and zero cost. The topic model and the prompts are
 deterministic, so the same prompts, and with them the recorded replies, come out on every
 machine; a prompt without a reply would be logged and skipped.
@@ -232,6 +236,7 @@ uv run narrative-drift signals list --type drift --type volume
 uv run narrative-drift user-topics run      # match and detect the shifts of user topics
 uv run narrative-drift label                # optional: LLM topic labels
 uv run narrative-drift interpret            # optional: LLM explanation of each signal
+uv run narrative-drift briefing             # optional: LLM daily briefing of each day
 uv run narrative-drift llm costs            # calls, tokens and cost per provider and model
 ```
 
@@ -326,7 +331,27 @@ flagged as low grounding. The number of (keyword, article) pairs where the model
 keyword tokens disagree is stored as well. Prompts show no scores, and articles are referred to
 by rank, so a rank the model makes up is dropped.
 
-Both commands store each result once and request only what is missing, so they can be
+**Daily briefings.** `briefing --run NAME` writes one briefing per day of the run: a headline and
+three short sections on the day's news, the shifts of the past 7 days and the articles that fitted
+no topic. The prompt shows the day's 6 most active topics with the titles of up to 3 of their
+articles, the interpreted shifts whose onset period overlaps the past 7 days with their
+interpretation, and the titles of the day's outliers (at most 40). User topics computed in the
+run take part: they compete with the detected topics for the most active places by their matched
+articles of the day, marked as followed by the user, and their shifts in the window are listed
+with their gained and lost keywords, since they are not interpreted. From 3 shifts on, the model
+is asked to synthesise them rather than list them. Every input carries a reference such as `[T1]`,
+`[S2]` or `[O3]`, and the reply names the references it mentions. A reference that was not in the
+prompt is dropped and counted, and a briefing that names an unknown input, or none at all, is
+flagged as low grounding; the text itself is not checked. The topics, shifts and outliers shown
+to the model are stored with the briefing, marked by whether it mentions them. `--since` and
+`--until` choose the days (default: the days of the latest checkpoint), and `--regenerate`
+replaces briefings already written. `signals run --recompute` deletes the briefings of the run,
+since they describe its signals. A briefing keeps a user topic's shift by its topic, onset and
+type, so it survives the user topic being recomputed; deleting a user topic removes it from the
+briefings, and a briefing written before a user topic existed or changed is not rewritten until
+it is regenerated.
+
+All three commands store each result once and request only what is missing, so they can be
 interrupted and re-run; `--limit N` stops after N requests. Every answered request, even one
 whose reply cannot be used, is a row in the cost ledger with its provider, model, prompt version,
 tokens, cost, latency and whether it was replayed. `llm costs` sums the ledger per provider,
@@ -335,7 +360,8 @@ model and purpose.
 ### LLM providers
 
 `--provider` and `--model` (or `NARRATIVE_DRIFT_LLM_PROVIDER` and `NARRATIVE_DRIFT_LLM_MODEL`)
-choose the backend of `label` and `interpret`. No step calls a paid service by default:
+choose the backend of `label`, `interpret` and `briefing`. No step calls a paid service by
+default:
 
 | provider | what it does | cost |
 |---|---|---|
@@ -349,10 +375,13 @@ To run the LLM layer locally and for free, install Ollama, pull a model and sele
 ollama pull llama3.2:3b
 uv run narrative-drift label --provider ollama --model llama3.2:3b
 uv run narrative-drift interpret --provider ollama --model llama3.2:3b
+uv run narrative-drift briefing --provider ollama --model llama3.2:3b
 ```
 
 OpenRouter is opt-in: it is never the default, has no default model and is refused without a
-key. Each call is billed to that key, and the ledger records the cost OpenRouter reports.
+key. Each call is billed to that key, and the ledger records the cost OpenRouter reports. A
+briefing is one call per day, so a long `--since`/`--until` range means as many paid calls;
+`--limit` caps them.
 
 ```sh
 export OPENROUTER_API_KEY=...
@@ -376,7 +405,7 @@ them); the model parameters of a run are stored with its checkpoints.
 | `NARRATIVE_DRIFT_EMBEDDING_MODEL` | `BAAI/bge-m3` | `embed`, `topics run`; `BAAI/bge-small-en-v1.5` is the fast choice on a CPU |
 | `NARRATIVE_DRIFT_EMBEDDING_REVISION` | the pinned commit of a known model | `embed` |
 | `NARRATIVE_DRIFT_EMBEDDING_MAX_TOKENS` | `512` | `embed` |
-| `NARRATIVE_DRIFT_LLM_PROVIDER`, `NARRATIVE_DRIFT_LLM_MODEL` | `replay`, the provider's default | `label`, `interpret` |
+| `NARRATIVE_DRIFT_LLM_PROVIDER`, `NARRATIVE_DRIFT_LLM_MODEL` | `replay`, the provider's default | `label`, `interpret`, `briefing` |
 | `NARRATIVE_DRIFT_LLM_REPLAY_DIR` | `llm-replay` | the `replay` provider and `--record` |
 | `NARRATIVE_DRIFT_OLLAMA_URL` | `http://localhost:11434` | the `ollama` provider |
 | `OPENROUTER_API_KEY` | (unset) | the paid `openrouter` provider |
@@ -418,6 +447,8 @@ has no authentication; keep it on a trusted network.
 | `GET /runs/{run}/diagnostics` | per checkpoint the articles, outliers, topics, labelled share, keyword stability and shifts by type |
 | `GET /runs/{run}/articles` | the run's articles with the topic each was assigned to, or none for an outlier; `q`, `topic_id`, `outliers`, `since`, `until`, `order`, `limit`, `offset` |
 | `GET /runs/{run}/articles/{article_id}` | an article's topic assignment in the run |
+| `GET /runs/{run}/briefings` | the run's daily briefings, newest first: day, headline, article and outlier counts, grounding flag; `since`, `until`, `limit`, `offset` |
+| `GET /runs/{run}/briefings/{day}` | a day's briefing with its three sections, the topics, shifts and outliers it was written from (each marked whether it is mentioned) and its LLM call |
 | `GET /shifts` | signals; `run`, `type`, `classification`, `topic_id`, `article_id`, `q` (topic label, type or interpretation text), `since`, `until` (onset period), `order`, `limit`, `offset` |
 | `GET /shifts/{signal_id}` | a signal with its keyword changes, attributed articles, interpretation, grounding score and LLM call (provider, model, tokens, cost) |
 | `GET /articles/{article_id}`, `GET /articles/by-url?url=` | one article |
@@ -431,7 +462,7 @@ has no authentication; keep it on a trusted network.
 
 Lists are paged with `limit` (default 50, at most 200) and `offset` and answer with `items`,
 `total`, `limit` and `offset`. Dates are `YYYY-MM-DD`, inclusive and in UTC. An unknown run,
-checkpoint, topic, signal or article is a `404`; an invalid parameter is a `422`.
+checkpoint, topic, signal, article or briefing is a `404`; an invalid parameter is a `422`.
 
 A browser app on another origin can call the API once its origin is listed, comma-separated, in
 `NARRATIVE_DRIFT_API_CORS_ORIGINS` (for example `http://localhost:5173`; `*` allows any). By
@@ -440,7 +471,7 @@ default no CORS headers are sent.
 ## Web UI
 
 The web UI in `web/` (React, Vite and TypeScript) shows what the pipeline found and manages the
-user topics. Its main navigation has six sections for the chosen run, and every filter is part
+user topics. Its main navigation has seven sections for the chosen run, and every filter is part
 of the address, so a filtered view can be bookmarked or shared. User topics carry a "Your topic"
 badge wherever they appear next to detected topics:
 
@@ -449,6 +480,11 @@ badge wherever they appear next to detected topics:
   (a week, month, quarter, year or custom range) on a strip in time order and as cards. The
   shifts of user topics are merged in, the topic chips narrow the timeline to one user topic,
   and the summary lists the matched articles per user topic.
+- **Briefing**: the newest daily briefing, or any earlier one from its history: the headline, the
+  day's news with its most active topics, user topics among them (each leading to the topic and,
+  for a detected topic, to its articles of the day), the shifts of the past 7 days as cards, the
+  outliers it mentions, and how it was written (model, tokens, cost and whether every input it
+  names was in the prompt).
 - **Shifts**: every shift as a card, searchable and filtered by type, interpretation and topic.
   A shift's page shows the narrative before and after, the model's assessment with its term
   coverage, the figures the detection is based on and the attributed articles; its **analytics**
@@ -593,7 +629,9 @@ can run the other pipeline commands too, for example
   split over several topics, each with its own birth and death.
 - **The LLM layer is only as good as its model.** Term coverage checks that cited keywords occur
   in the attributed articles, not that a summary is right, and the content/narrative
-  classification is unchecked until a labelled sample exists. The demo's replies were written
+  classification is unchecked until a labelled sample exists. A briefing's grounding check only
+  confirms that the inputs it names were in its prompt, not that what it says about them is
+  right. The demo's replies were written
   for its corpus and show the format, not the quality of any particular model.
 - **English and one source.** Keywords use an English spaCy model, and the system was built for
   one publisher's stream; other sources need their own loader.

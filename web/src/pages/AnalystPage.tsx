@@ -21,8 +21,9 @@ function UsageTable({ rows }: { rows: LLMUsageRow[] }) {
     return (
       <Empty title="No LLM calls recorded">
         <p>
-          Labels and interpretations are optional; <code>narrative-drift label</code> and{" "}
-          <code>narrative-drift interpret</code> record every call here.
+          Labels, interpretations and daily briefings are optional;{" "}
+          <code>narrative-drift label</code>, <code>narrative-drift interpret</code> and{" "}
+          <code>narrative-drift briefing</code> record every call here.
         </p>
       </Empty>
     );

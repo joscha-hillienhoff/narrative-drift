@@ -476,6 +476,8 @@ def test_openapi_schema_and_docs_are_served(client: TestClient) -> None:
         "/system/llm-usage",
         "/runs",
         "/runs/{run}",
+        "/runs/{run}/briefings",
+        "/runs/{run}/briefings/{day}",
         "/runs/{run}/topics",
         "/runs/{run}/topics/{topic_id}",
         "/runs/{run}/topics/{topic_id}/diagnostics",

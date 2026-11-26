@@ -259,6 +259,31 @@ def shifts(
     )
 
 
+ShiftKey = tuple[int, int, str]
+"""(user topic, onset checkpoint, signal type): what identifies a user-topic signal across
+recomputations of the topic."""
+
+
+def shifts_by_key(
+    conn: sa.Connection, keys: Sequence[ShiftKey]
+) -> dict[ShiftKey, schemas.UserShiftSummary]:
+    """The user-topic signals currently stored under the given keys; missing keys are left out."""
+    if not keys:
+        return {}
+    s = user_signals.c
+    rows = conn.execute(
+        sa.select(*_SHIFT_COLUMNS)
+        .select_from(_shift_source())
+        .where(sa.tuple_(s.user_topic_id, s.checkpoint_id, s.signal_type).in_(list(keys)))
+    ).all()
+    return {
+        (row.user_topic_id, row.checkpoint_id, row.signal_type): schemas.UserShiftSummary(
+            **row._mapping
+        )
+        for row in rows
+    }
+
+
 def shift(conn: sa.Connection, signal_id: int) -> schemas.UserShiftDetail | None:
     """A user-topic signal with its keyword changes and attributed articles."""
     row = conn.execute(

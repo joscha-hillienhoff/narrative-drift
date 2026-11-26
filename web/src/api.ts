@@ -371,6 +371,50 @@ export interface LLMUsageRow {
   unpriced: number;
 }
 
+export interface BriefingSummary {
+  day: string;
+  headline: string;
+  article_count: number;
+  outlier_count: number;
+  low_grounding: boolean;
+}
+
+/** A detected topic (`topic_id`) or a user topic (`user_topic_id`) among the day's most active. */
+export interface BriefingTopic {
+  rank: number;
+  topic_id: number | null;
+  user_topic_id: number | null;
+  /** A detected topic's label in effect at the briefing's checkpoint, or the user topic's name. */
+  label: string | null;
+  article_count: number;
+  cited: boolean;
+}
+
+/** A shift of a detected topic or of a user topic, in prompt order. */
+export type BriefingShift = AnyShift & { rank: number; cited: boolean };
+
+export interface BriefingArticle {
+  rank: number;
+  article_id: number;
+  title: string;
+  published_at: string;
+  cited: boolean;
+}
+
+export interface BriefingDetail extends BriefingSummary {
+  run: string;
+  checkpoint: CheckpointRef;
+  news_overview: string;
+  shifts_summary: string;
+  outliers_summary: string;
+  unknown_references: number;
+  created_at: string;
+  topics: BriefingTopic[];
+  shifts: BriefingShift[];
+  outliers: BriefingArticle[];
+  llm_call: LLMCall;
+}
+
 export class ApiError extends Error {
   readonly status: number | null;
 
