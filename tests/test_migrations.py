@@ -22,6 +22,13 @@ TABLES = {
     "topic_labels",
     "shift_interpretations",
     "shift_interpretation_articles",
+    "user_topics",
+    "user_topic_runs",
+    "user_topic_articles",
+    "user_topic_states",
+    "user_topic_signals",
+    "user_topic_signal_articles",
+    "user_topic_signal_keywords",
     "daily_briefings",
     "daily_briefing_items",
 }
@@ -143,6 +150,11 @@ def test_schema_accepts_a_full_chain_of_rows(engine: sa.Engine, test_database_ur
             ),
             {"id": checkpoint_id},
         ).scalar_one()
+        user_topic_id = conn.execute(
+            sa.text(
+                "INSERT INTO user_topics (name, keywords) VALUES ('Bakery', '{bread}') RETURNING id"
+            )
+        ).scalar_one()
         conn.execute(
             sa.text(
                 "INSERT INTO daily_briefing_items (briefing_id, kind, rank, topic_id, signal_id, "
@@ -153,15 +165,33 @@ def test_schema_accepts_a_full_chain_of_rows(engine: sa.Engine, test_database_ur
             ),
             {"b": briefing_id, "signal": signal_id, "article": article_id},
         )
-        with pytest.raises(sa.exc.IntegrityError, match="ck_daily_briefing_items_kind"):  # noqa: SIM117
-            with conn.begin_nested():
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO daily_briefing_items (briefing_id, kind, rank, topic_id, "
-                        "cited) VALUES (:b, 'shift', 2, 1, true)"
-                    ),
-                    {"b": briefing_id},
-                )
+        conn.execute(
+            sa.text(
+                "INSERT INTO daily_briefing_items (briefing_id, kind, rank, user_topic_id, "
+                "shift_checkpoint_id, signal_type, article_count, cited) VALUES "
+                "(:b, 'user_topic', 2, :user, NULL, NULL, 1, true), "
+                "(:b, 'user_shift', 2, :user, :checkpoint, 'drift', NULL, false)"
+            ),
+            {"b": briefing_id, "user": user_topic_id, "checkpoint": checkpoint_id},
+        )
+        for bad in (
+            "(:b, 'shift', 3, 1, NULL, NULL, NULL, true)",
+            "(:b, 'user_shift', 3, NULL, :user, NULL, NULL, true)",
+            "(:b, 'weather', 3, 1, NULL, NULL, 1, true)",
+        ):
+            with pytest.raises(sa.exc.IntegrityError, match="ck_daily_briefing_items_kind"):  # noqa: SIM117
+                with conn.begin_nested():
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO daily_briefing_items (briefing_id, kind, rank, topic_id, "
+                            f"user_topic_id, signal_type, article_count, cited) VALUES {bad}"
+                        ),
+                        {"b": briefing_id, "user": user_topic_id},
+                    )
+        # Deleting a user topic removes it and its shifts from the briefing.
+        conn.execute(sa.text("DELETE FROM user_topics"))
+        kinds = conn.execute(sa.text("SELECT kind FROM daily_briefing_items ORDER BY kind"))
+        assert list(kinds.scalars()) == ["outlier", "shift", "topic"]
 
         # Deleting a checkpoint removes its topic states and signals with their attribution, and
         # its daily briefings.

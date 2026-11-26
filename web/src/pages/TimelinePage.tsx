@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 
 import {
   apiPath,
+  isUserShift,
   SIGNAL_TYPES,
+  type AnyShift,
+  type Page,
   type PeriodSummary,
   type RunSummary,
   type ShiftSummary,
+  type UserShiftSummary,
+  type UserTopic,
 } from "../api";
-import { Marker, Pill, Stat } from "../components/Bits";
+import { Marker, Pill, Stat, UserTopicBadge } from "../components/Bits";
 import { BarList } from "../components/Charts";
 import { RangeBar } from "../components/RangeBar";
 import { ShiftCards } from "../components/ShiftCards";
@@ -26,7 +31,8 @@ import {
 } from "../format";
 import { useLayout } from "../layoutContext";
 import { PERIOD_PRESETS, presetRange } from "../ranges";
-import { dateParam, href, runApi } from "../routes";
+import { dateParam, href, intParam, runApi } from "../routes";
+import { shiftKey, shiftTopic } from "../shifts";
 import { useAllPages, useApi } from "../useApi";
 import { useFilters } from "../useFilters";
 
@@ -167,64 +173,109 @@ function PeriodSummaryCard({ run }: { run: string }) {
             />
           )}
         </div>
+        {data && data.user_topics.length > 0 && (
+          <div className="frequency-list frequency-user">
+            <p className="eyebrow">Your topics</p>
+            <BarList
+              label="Your topics frequency"
+              items={data.user_topics.map((t) => ({
+                key: `user-${t.user_topic_id}`,
+                name: t.name,
+                title: `${t.name} (your topic)`,
+                value: t.article_count,
+                onSelect: () => navigate(href.userTopic(run, t.user_topic_id)),
+              }))}
+            />
+          </div>
+        )}
       </aside>
     </section>
   );
 }
 
-function ShiftStrip({
-  shifts,
-  onSelect,
-}: {
-  shifts: ShiftSummary[];
-  onSelect: (id: number) => void;
-}) {
+function ShiftStrip({ shifts, onSelect }: { shifts: AnyShift[]; onSelect: (key: string) => void }) {
   const oldestFirst = [...shifts].reverse();
   return (
     <div className="strip" role="list" aria-label="Shifts in time order">
       <div className="strip-line" aria-hidden="true" />
-      {oldestFirst.map((shift) => (
-        <div role="listitem" key={shift.id} className="strip-item">
-          <button
-            type="button"
-            onClick={() => onSelect(shift.id)}
-            aria-label={`${signalName(shift.signal_type)} of ${topicName(shift.topic_id, shift.topic_label)} on ${date(shift.period_start, "medium")}`}
-          >
-            <span className="strip-date">{date(shift.period_start, "medium")}</span>
-            <Marker type={shift.signal_type} />
-            <span className="strip-topic">{topicName(shift.topic_id, shift.topic_label)}</span>
-          </button>
-        </div>
-      ))}
+      {oldestFirst.map((shift) => {
+        const key = shiftKey(shift);
+        const user = isUserShift(shift);
+        return (
+          <div role="listitem" key={key} className={user ? "strip-item strip-user" : "strip-item"}>
+            <button
+              type="button"
+              onClick={() => onSelect(key)}
+              aria-label={`${signalName(shift.signal_type)} of ${user ? "your topic " : ""}${shiftTopic(shift)} on ${date(shift.period_start, "medium")}`}
+            >
+              <span className="strip-date">{date(shift.period_start, "medium")}</span>
+              <Marker type={shift.signal_type} />
+              <span className="strip-topic">{shiftTopic(shift)}</span>
+              {user && <span className="strip-tag">Your topic</span>}
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function Results({ run, since, until }: { run: string; since: string; until: string }) {
+/** Shifts of both kinds, newest first; at the same period, detected topics' first. */
+function merge(detected: ShiftSummary[], user: UserShiftSummary[]): AnyShift[] {
+  return [...detected, ...user].sort(
+    (a, b) => Date.parse(b.period_start) - Date.parse(a.period_start),
+  );
+}
+
+function Results({
+  run,
+  since,
+  until,
+  userTopic,
+}: {
+  run: string;
+  since: string;
+  until: string;
+  userTopic: number | undefined;
+}) {
   const shifts = useAllPages<ShiftSummary>(
-    apiPath("/shifts", { run, since, until, order: "desc" }),
+    userTopic === undefined ? apiPath("/shifts", { run, since, until, order: "desc" }) : null,
+  );
+  const userShifts = useAllPages<UserShiftSummary>(
+    apiPath("/user-topic-shifts", { run, since, until, order: "desc", user_topic_id: userTopic }),
   );
   const [open, setOpen] = useState(true);
-  const [highlight, setHighlight] = useState<number | null>(null);
+  const [highlight, setHighlight] = useState<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const select = (id: number) => {
+  const select = (key: string) => {
     setOpen(true);
-    setHighlight(id);
+    setHighlight(key);
     window.clearTimeout(timer.current);
     window.setTimeout(() => {
-      document
-        .getElementById(`shift-${id}`)
-        ?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      document.getElementById(key)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
     }, 80);
     timer.current = window.setTimeout(() => setHighlight(null), 2800);
   };
 
-  if (shifts.error) return <ErrorState message={shifts.error.message} onRetry={shifts.reload} />;
-  if (!shifts.data) return <Loading label="Loading shifts" />;
-  const items = shifts.data;
+  const error = shifts.error ?? userShifts.error;
+  if (error) {
+    return (
+      <ErrorState
+        message={error.message}
+        onRetry={() => {
+          shifts.reload();
+          userShifts.reload();
+        }}
+      />
+    );
+  }
+  const detected = userTopic === undefined ? shifts.data : [];
+  if (!detected || !userShifts.data) return <Loading label="Loading shifts" />;
+  const items = merge(detected, userShifts.data);
   if (items.length === 0) return <Empty title="No shifts match the chosen period." />;
+  const ofUserTopics = userShifts.data.length;
   return (
     <div className="results">
       <section className="card" aria-labelledby="overview">
@@ -244,6 +295,11 @@ function Results({ run, since, until }: { run: string; since: string; until: str
                 {signalName(type)}
               </li>
             ))}
+            {ofUserTopics > 0 && (
+              <li className="counter-user">
+                <strong>{count(ofUserTopics)}</strong> of your topics
+              </li>
+            )}
           </ul>
         </div>
         <ShiftStrip shifts={items} onSelect={select} />
@@ -275,6 +331,51 @@ function Results({ run, since, until }: { run: string; since: string; until: str
   );
 }
 
+/** Chips that narrow the timeline to the shifts of one user topic, or show every topic. */
+function UserTopicChips({
+  run,
+  value,
+  onChange,
+}: {
+  run: string;
+  value: number | undefined;
+  onChange: (id: number | undefined) => void;
+}) {
+  const topics = useApi<Page<UserTopic>>(apiPath("/user-topics", { limit: 200 }));
+  const items = topics.data?.items ?? [];
+  return (
+    <div className="topic-chips">
+      <p className="eyebrow" id="topic-chips">
+        Topics
+      </p>
+      <div className="pills" role="group" aria-labelledby="topic-chips">
+        <Pill pressed={value === undefined} onClick={() => onChange(undefined)}>
+          All topics
+        </Pill>
+        {items.map((topic) => (
+          <Pill
+            key={topic.id}
+            className="pill-user"
+            pressed={value === topic.id}
+            onClick={() => onChange(topic.id)}
+          >
+            {topic.name}
+          </Pill>
+        ))}
+        <Link className="pill pill-tinted" to={href.userTopics(run)}>
+          {items.length === 0 ? "+ Define your own topic" : "Manage topics"}
+        </Link>
+      </div>
+      {value !== undefined && (
+        <p className="note">
+          <UserTopicBadge /> Only the shifts of{" "}
+          {items.find((t) => t.id === value)?.name ?? "this topic"} are shown.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function TimelinePage() {
   const { run = "" } = useParams();
   const { runs } = useLayout();
@@ -286,6 +387,7 @@ export function TimelinePage() {
   const fallback = first && last ? presetRange(year, first, last) : null;
   const since = dateParam(params, "since") ?? fallback?.since ?? null;
   const until = dateParam(params, "until") ?? fallback?.until ?? null;
+  const userTopic = intParam(params, "user_topic");
 
   return (
     <>
@@ -315,12 +417,19 @@ export function TimelinePage() {
             ) : (
               <Loading label="Loading the run" />
             )}
+            <UserTopicChips
+              run={run}
+              value={userTopic}
+              onChange={(id) => set({ user_topic: id === undefined ? null : String(id) })}
+            />
           </section>
         </div>
       </div>
       <div className="page">
         <div className="filter-bottom">
-          {since && until ? <Results run={run} since={since} until={until} /> : null}
+          {since && until ? (
+            <Results run={run} since={since} until={until} userTopic={userTopic} />
+          ) : null}
           {runs.data && !summary && <Empty title={`Run ${run} not found`} />}
         </div>
       </div>

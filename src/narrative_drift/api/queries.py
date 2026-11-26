@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, distinct_on
 
 from narrative_drift import __version__
-from narrative_drift.api import schemas
+from narrative_drift.api import schemas, user_topics
 from narrative_drift.ingest import canonical_url
 from narrative_drift.llm import briefing_store, ledger
 from narrative_drift.llm.store import interpretation_articles, interpretations, topic_labels
@@ -944,6 +944,7 @@ def period_summary(
             )
             for row in per_topic
         ],
+        user_topics=user_topics.period_counts(conn, run, since, until),
     )
 
 
@@ -1008,11 +1009,31 @@ def briefing(conn: sa.Connection, run: str, day: date) -> schemas.BriefingDetail
     by_kind: dict[str, list[sa.Row]] = {}
     for item in items:
         by_kind.setdefault(item.kind, []).append(item)
-    topic_items = by_kind.get(briefing_store.TOPIC, [])
+    topic_items = sorted(
+        by_kind.get(briefing_store.TOPIC, []) + by_kind.get(briefing_store.USER_TOPIC, []),
+        key=lambda item: item.rank,
+    )
     shift_items = by_kind.get(briefing_store.SHIFT, [])
+    user_shift_items = by_kind.get(briefing_store.USER_SHIFT, [])
     outlier_items = by_kind.get(briefing_store.OUTLIER, [])
 
-    labels = _labels(conn, run, [item.topic_id for item in topic_items])
+    labels = _labels(
+        conn, run, [item.topic_id for item in topic_items if item.topic_id is not None]
+    )
+    user_names = briefing_store.user_topic_names(
+        conn, [item.user_topic_id for item in topic_items if item.user_topic_id is not None]
+    )
+    user_shifts = user_topics.shifts_by_key(
+        conn,
+        [(i.user_topic_id, i.shift_checkpoint_id, i.signal_type) for i in user_shift_items],
+    )
+
+    def topic_label(item: sa.Row) -> str | None:
+        if item.user_topic_id is not None:
+            return user_names.get(item.user_topic_id)
+        label = _label_at(labels.get(item.topic_id), row.period_end)
+        return label.label if label else None
+
     shift_rows = {
         r.id: r
         for r in conn.execute(
@@ -1049,25 +1070,36 @@ def briefing(conn: sa.Connection, run: str, day: date) -> schemas.BriefingDetail
             schemas.BriefingTopic(
                 rank=item.rank,
                 topic_id=item.topic_id,
-                label=label.label
-                if (label := _label_at(labels.get(item.topic_id), row.period_end))
-                else None,
+                user_topic_id=item.user_topic_id,
+                label=topic_label(item),
                 article_count=item.article_count,
                 cited=item.cited,
             )
             for item in topic_items
         ],
-        shifts=[
-            schemas.BriefingShift(
-                **_shift_summary(
-                    shift := shift_rows[item.signal_id],
-                    _label_at(shift_labels.get(shift.topic_id), shift.period_end),
-                ),
-                rank=item.rank,
-                cited=item.cited,
-            )
-            for item in shift_items
-        ],
+        shifts=sorted(
+            [
+                schemas.BriefingShift(
+                    **_shift_summary(
+                        shift := shift_rows[item.signal_id],
+                        _label_at(shift_labels.get(shift.topic_id), shift.period_end),
+                    ),
+                    rank=item.rank,
+                    cited=item.cited,
+                )
+                for item in shift_items
+            ]
+            + [
+                schemas.BriefingUserShift(**found.model_dump(), rank=item.rank, cited=item.cited)
+                for item in user_shift_items
+                if (
+                    found := user_shifts.get(
+                        (item.user_topic_id, item.shift_checkpoint_id, item.signal_type)
+                    )
+                )
+            ],
+            key=lambda shift: shift.rank,
+        ),
         outliers=[
             schemas.BriefingArticle(
                 rank=item.rank,

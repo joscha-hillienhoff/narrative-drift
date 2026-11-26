@@ -1,7 +1,8 @@
-"""Daily briefings: one LLM-written briefing per run and day, with the inputs it was built from.
+"""Daily briefings: one LLM-written briefing per run and day, with the inputs it was built from,
+among them user topics and their shifts.
 
-Revision ID: 0006
-Revises: 0005
+Revision ID: 0007
+Revises: 0006
 Create Date: 2026-11-26
 """
 
@@ -10,10 +11,18 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0006"
-down_revision: str | None = "0005"
+revision: str = "0007"
+down_revision: str | None = "0006"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
+
+
+def _set(n: int) -> str:
+    """SQL: exactly `n` of an item's reference columns are set."""
+    return (
+        "num_nonnulls(topic_id, user_topic_id, signal_id, shift_checkpoint_id, signal_type,"
+        f" article_id, article_count) = {n}"
+    )
 
 
 def upgrade() -> None:
@@ -61,18 +70,33 @@ def upgrade() -> None:
         sa.Column("rank", sa.Integer, primary_key=True),
         sa.Column("topic_id", sa.Integer),
         sa.Column(
+            "user_topic_id", sa.BigInteger, sa.ForeignKey("user_topics.id", ondelete="CASCADE")
+        ),
+        sa.Column(
             "signal_id", sa.BigInteger, sa.ForeignKey("shift_signals.id", ondelete="CASCADE")
         ),
+        # A user-topic shift is kept by its natural key, since recomputing a user topic
+        # replaces its signals.
+        sa.Column(
+            "shift_checkpoint_id",
+            sa.BigInteger,
+            sa.ForeignKey("topic_checkpoints.id", ondelete="CASCADE"),
+        ),
+        sa.Column("signal_type", sa.Text),
         sa.Column("article_id", sa.BigInteger, sa.ForeignKey("articles.id", ondelete="CASCADE")),
         sa.Column("article_count", sa.Integer),
         sa.Column("cited", sa.Boolean, nullable=False),
+        # Each kind sets exactly its own reference columns.
         sa.CheckConstraint(
-            "(kind = 'topic' AND topic_id IS NOT NULL AND article_count IS NOT NULL"
-            " AND signal_id IS NULL AND article_id IS NULL)"
-            " OR (kind = 'shift' AND signal_id IS NOT NULL AND topic_id IS NULL"
-            " AND article_id IS NULL AND article_count IS NULL)"
-            " OR (kind = 'outlier' AND article_id IS NOT NULL AND topic_id IS NULL"
-            " AND signal_id IS NULL AND article_count IS NULL)",
+            "CASE kind"
+            f" WHEN 'topic' THEN {_set(2)} AND topic_id IS NOT NULL AND article_count IS NOT NULL"
+            f" WHEN 'user_topic' THEN {_set(2)} AND user_topic_id IS NOT NULL"
+            " AND article_count IS NOT NULL"
+            f" WHEN 'shift' THEN {_set(1)} AND signal_id IS NOT NULL"
+            f" WHEN 'user_shift' THEN {_set(3)} AND user_topic_id IS NOT NULL"
+            " AND shift_checkpoint_id IS NOT NULL AND signal_type IS NOT NULL"
+            f" WHEN 'outlier' THEN {_set(1)} AND article_id IS NOT NULL"
+            " ELSE false END",
             name="ck_daily_briefing_items_kind",
         ),
         sa.CheckConstraint("rank >= 1", name="ck_daily_briefing_items_rank"),

@@ -12,7 +12,7 @@ wording means changing its version.
 
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -326,6 +326,7 @@ def parse_drift(content: str, terms: Sequence[str], ranks: set[int]) -> Interpre
 TOPIC_REF = "T"
 SHIFT_REF = "S"
 OUTLIER_REF = "O"
+_USER_MARK = " (followed by the user)"
 
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 _CLASSIFICATION_NAMES = {
@@ -337,18 +338,21 @@ _CLASSIFICATION_NAMES = {
 
 @dataclass(frozen=True)
 class BriefingTopic:
-    """One of the day's most active topics, with real headlines rather than summaries."""
+    """One of the day's most active topics, with real headlines rather than summaries. A user
+    topic is defined by keywords, so its articles can belong to other topics too."""
 
     rank: int
     name: str
     article_count: int
     titles: list[str]
+    user: bool = False
 
 
 @dataclass(frozen=True)
 class BriefingShift:
-    """An interpreted shift in the briefing's window. `before` and `after` are set for drift
-    and volume, `summary` for birth and death."""
+    """A shift in the briefing's window. For a detected topic it is interpreted: `before` and
+    `after` are set for drift and volume, `summary` for birth and death. A user topic's shift
+    (volume or drift) is not interpreted and comes with its keyword changes instead."""
 
     rank: int
     topic: str
@@ -359,6 +363,11 @@ class BriefingShift:
     before: str | None = None
     after: str | None = None
     summary: str | None = None
+    user: bool = False
+    gained: list[str] = field(default_factory=list)
+    """A user topic's keywords that entered or rose."""
+    lost: list[str] = field(default_factory=list)
+    """A user topic's keywords that left or fell."""
 
 
 @dataclass(frozen=True)
@@ -410,14 +419,35 @@ def _topics_block(topics: Sequence[BriefingTopic]) -> str:
     if not topics:
         return "(no topic had articles on this day)"
     return "\n".join(
-        f"- [{TOPIC_REF}{t.rank}] {t.name} ({_counted(t.article_count, 'article')}): "
-        + ("; ".join(t.titles) or "(no headlines)")
+        f"- [{TOPIC_REF}{t.rank}] {t.name}{_USER_MARK if t.user else ''} "
+        f"({_counted(t.article_count, 'article')}): " + ("; ".join(t.titles) or "(no headlines)")
         for t in topics
     )
 
 
+def _user_shift_line(shift: BriefingShift, head: str) -> str:
+    if shift.signal_type == "volume":
+        amount = "more" if shift.direction == "increase" else "less"
+        kind = f"volume {shift.direction} ({amount} coverage than usual)"
+    else:
+        kind = "drift"
+    changes = "; ".join(
+        f"{label}: {', '.join(terms)}"
+        for label, terms in (("keywords gained", shift.gained), ("keywords lost", shift.lost))
+        if terms
+    )
+    return f"{head}{kind}, not interpreted. " + (
+        f"{changes[0].upper()}{changes[1:]}." if changes else "No keyword changes."
+    )
+
+
 def _shift_line(shift: BriefingShift) -> str:
-    head = f"- [{SHIFT_REF}{shift.rank}] {shift.topic}, period starting {shift.period_start}: "
+    head = (
+        f"- [{SHIFT_REF}{shift.rank}] {shift.topic}{_USER_MARK if shift.user else ''}, "
+        f"period starting {shift.period_start}: "
+    )
+    if shift.user:
+        return _user_shift_line(shift, head)
     classified = (
         f", classified as {_CLASSIFICATION_NAMES[shift.classification]}"
         if shift.classification in _CLASSIFICATION_NAMES
@@ -481,6 +511,19 @@ def briefing_prompt(briefing: BriefingInput, synthesis_threshold: int) -> str:
     shifts_instruction = _shifts_instruction(
         len(briefing.shifts), briefing.window_days, synthesis_threshold
     )
+    user_topics = (
+        "Topics marked as followed by the user were defined by the user with keywords. Their "
+        "articles can also belong to the other topics, so do not add their counts to the "
+        "day's totals.\n\n"
+        if any(t.user for t in briefing.topics)
+        else ""
+    )
+    user_shifts = (
+        "Shifts of topics followed by the user were not interpreted. Describe them only from "
+        "their kind and keyword changes, and do not guess their cause.\n\n"
+        if any(s.user for s in briefing.shifts)
+        else ""
+    )
     return (
         "You are writing a short daily briefing on the news tracked by a narrative-shift "
         f"detection system, for {_WEEKDAYS[day.weekday()]} {day.isoformat()}. You get three "
@@ -496,8 +539,10 @@ def briefing_prompt(briefing: BriefingInput, synthesis_threshold: int) -> str:
         f"{_counted(briefing.outlier_count, 'outlier')}.\n\n"
         "The day's most active topics (articles on the day, headlines):\n"
         f"{_topics_block(briefing.topics)}\n\n"
+        f"{user_topics}"
         f"Shifts detected in the past {briefing.window_days} days "
         f"({len(briefing.shifts)} in total):\n{shifts}\n\n"
+        f"{user_shifts}"
         "The kinds of shift are different claims. A drift means that the subject matter of a "
         "topic changed. A volume change means that the same subject received much more or less "
         "coverage than usual, without any claim that its content changed. A new topic is a "

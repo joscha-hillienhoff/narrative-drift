@@ -13,8 +13,11 @@ import { ShiftPage } from "./pages/ShiftPage";
 import { ShiftsPage } from "./pages/ShiftsPage";
 import { TimelinePage } from "./pages/TimelinePage";
 import { TopicAnalyticsPage } from "./pages/TopicAnalyticsPage";
+import { TopicManagementPage } from "./pages/TopicManagementPage";
 import { TopicPage } from "./pages/TopicPage";
 import { TopicsPage } from "./pages/TopicsPage";
+import { UserShiftPage } from "./pages/UserShiftPage";
+import { UserTopicPage } from "./pages/UserTopicPage";
 import { href } from "./routes";
 
 function RunIndex() {
@@ -49,9 +52,12 @@ export function App() {
         <Route path="runs/:run/shifts" element={<ShiftsPage />} />
         <Route path="runs/:run/shifts/:shiftId" element={<ShiftPage />} />
         <Route path="runs/:run/shifts/:shiftId/analytics" element={<ShiftAnalyticsPage />} />
+        <Route path="runs/:run/shifts/user/:shiftId" element={<UserShiftPage />} />
         <Route path="runs/:run/topics" element={<TopicsPage />} />
         <Route path="runs/:run/topics/:topicId" element={<TopicPage />} />
         <Route path="runs/:run/topics/:topicId/analytics" element={<TopicAnalyticsPage />} />
+        <Route path="runs/:run/user-topics" element={<TopicManagementPage />} />
+        <Route path="runs/:run/user-topics/:userTopicId" element={<UserTopicPage />} />
         <Route path="runs/:run/articles" element={<ArticlesPage />} />
         <Route path="runs/:run/articles/:articleId" element={<ArticlePage />} />
         <Route path="runs/:run/analyst" element={<AnalystPage />} />

@@ -1,6 +1,7 @@
 """The demo path end to end on the test database: the committed synthetic corpus through every
 pipeline step with its recorded replies, then the evaluation against its injected events."""
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,18 @@ from narrative_drift.evaluation.report import build_report
 pytestmark = pytest.mark.db
 
 DEMO = Path(__file__).parent.parent / "demo"
+
+
+def _user_shifts(engine: sa.Engine) -> list[tuple[str, str, date]]:
+    with engine.connect() as conn:
+        rows = conn.execute(
+            sa.text(
+                "SELECT t.name, s.signal_type, c.period_start FROM user_topic_signals s "
+                "JOIN user_topics t ON t.id = s.user_topic_id "
+                "JOIN topic_checkpoints c ON c.id = s.checkpoint_id ORDER BY 1, 3, 2"
+            )
+        ).all()
+    return [(name, kind, start.date()) for name, kind, start in rows]
 
 
 def test_demo_runs_offline_and_finds_the_injected_events(
@@ -39,14 +52,22 @@ def test_demo_runs_offline_and_finds_the_injected_events(
             sa.text("SELECT count(*) FROM daily_briefings WHERE low_grounding")
         ).scalar_one()
     assert flagged == 0
+    assert "user topics: 2 added, 2 computed" in caplog.text
+    user_shifts = _user_shifts(engine)
 
-    # A second run finds nothing left to do.
+    # A second run finds nothing left to do, and recomputes the user topics to the same shifts.
     caplog.clear()
     assert main(["demo", "--fixture", str(DEMO)]) == 0
     assert "4025 articles, 0 newly inserted" in caplog.text
     assert "topics: 0 periods processed" in caplog.text
     assert "labels: 0 stored, 0 failed" in caplog.text
     assert "briefings 2025-03-24 to 2025-03-30: 0 stored, 0 failed" in caplog.text
+    assert "user topics: 0 added, 2 computed" in caplog.text
+    assert _user_shifts(engine) == user_shifts
+
+    # The example user topics show the recall burst and the turn of coverage to lawsuits.
+    assert ("Battery safety", "volume", date(2024, 9, 23)) in user_shifts
+    assert ("Lumora Labs", "drift", date(2024, 10, 14)) in user_shifts
 
     events = load_events(DEMO / "events.yaml")
     report = build_report(engine, RUN_NAME, events, "events.yaml", LagWindow(0, 7), tmp_path)

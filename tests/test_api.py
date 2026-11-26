@@ -439,9 +439,18 @@ def test_topic_labels_are_absent_before_the_llm_layer_ran(stream: sa.Engine) -> 
         assert _get(bare, "/system")["costs"]["rows"] == []
 
 
-def test_only_reading_endpoints_exist(client: TestClient) -> None:
-    methods = {method for route in client.app.routes for method in getattr(route, "methods", ())}
-    assert methods == {"GET", "HEAD"}
+def test_only_user_topic_definitions_are_written(client: TestClient) -> None:
+    writes = {
+        (path, method)
+        for path, operations in _get(client, "/openapi.json")["paths"].items()
+        for method in operations
+        if method != "get"
+    }
+    assert writes == {
+        ("/user-topics", "post"),
+        ("/user-topics/{topic_id}", "put"),
+        ("/user-topics/{topic_id}", "delete"),
+    }
     for path in ("/system", "/runs", "/shifts", f"/runs/{RUN}/topics"):
         assert client.post(path).status_code == 405
         assert client.delete(path).status_code == 405
@@ -482,6 +491,12 @@ def test_openapi_schema_and_docs_are_served(client: TestClient) -> None:
         "/shifts/{signal_id}",
         "/articles/by-url",
         "/articles/{article_id}",
+        "/user-topics",
+        "/user-topics/{topic_id}",
+        "/runs/{run}/user-topics/{topic_id}",
+        "/runs/{run}/user-topics/{topic_id}/articles",
+        "/user-topic-shifts",
+        "/user-topic-shifts/{signal_id}",
     } == set(schema["paths"])
     assert "ShiftDetail" in schema["components"]["schemas"]
     assert client.get("/docs").status_code == 200
@@ -500,6 +515,11 @@ def test_cors_headers_only_for_configured_origins(seeded: sa.Engine) -> None:
         other = open_to_ui.get("/runs", headers={"Origin": "https://other.example"})
         assert "access-control-allow-origin" not in other.headers
         write = open_to_ui.options(
-            "/runs", headers={"Origin": origin, "Access-Control-Request-Method": "DELETE"}
+            "/user-topics/1",
+            headers={"Origin": origin, "Access-Control-Request-Method": "DELETE"},
         )
-        assert write.status_code == 400
+        assert write.status_code == 200
+        patch = open_to_ui.options(
+            "/runs", headers={"Origin": origin, "Access-Control-Request-Method": "PATCH"}
+        )
+        assert patch.status_code == 400

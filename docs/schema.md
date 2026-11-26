@@ -5,7 +5,8 @@ managed by Alembic migrations in `src/narrative_drift/migrations/versions/`; the
 revision `0001`, `0002` adds source metadata to `articles`, `0003` adds keyword text, topic
 status and macro cluster, and topic assignments, `0004` adds shift-signal episodes with their
 attributed articles and keywords, `0005` adds topic labels, shift interpretations and the
-ledger's latency and cache hits, and `0006` adds daily briefings. Apply them with `narrative-drift db upgrade`.
+ledger's latency and cache hits, `0006` adds user topics with their results, and `0007` adds
+daily briefings. Apply them with `narrative-drift db upgrade`.
 
 | table | one row per | written by |
 |---|---|---|
@@ -22,8 +23,15 @@ ledger's latency and cache hits, and `0006` adds daily briefings. Apply them wit
 | `topic_labels` | label of a topic, from the checkpoint it was generated at | topic labelling |
 | `shift_interpretations` | interpreted shift signal | shift interpretation |
 | `shift_interpretation_articles` | summary of an attributed article in an interpretation | shift interpretation |
+| `user_topics` | topic defined by a user | API |
+| `user_topic_runs` | user topic computed in a run | user topics |
+| `user_topic_articles` | article matched to a user topic, in its checkpoint | user topics |
+| `user_topic_states` | user topic in a checkpoint, from its first match on | user topics |
+| `user_topic_signals` | detected shift of a user topic | user topics |
+| `user_topic_signal_articles` | article attributed to a user topic's signal | user topics |
+| `user_topic_signal_keywords` | keyword change attributed to a user topic's signal | user topics |
 | `daily_briefings` | briefing of a day in a run | daily briefing |
-| `daily_briefing_items` | topic, shift or outlier shown in a briefing's prompt | daily briefing |
+| `daily_briefing_items` | topic, user topic, shift or outlier shown in a briefing's prompt | daily briefing |
 
 ## `articles`
 
@@ -168,6 +176,42 @@ Primary key `(signal_id, article_id)`: the model's short `summary` of an attribu
 for interpretations whose prompt showed articles. Rows are deleted with their interpretation or
 article.
 
+## `user_topics`
+
+A topic defined by a user: a unique `name`, a `description` (empty by default) and at least one
+entry in `keywords`, words or phrases matched as whole words, ignoring case. It belongs to no
+run; `updated_at` changes with every edit. Deleting a user topic deletes all its results below.
+
+## `user_topic_runs`
+
+Primary key `(user_topic_id, run_name)`: a user topic's results in a run exist once this row
+does. `keyword_articles` counts the run's articles containing a keyword and `matched_articles`
+those that match; `threshold` is the cosine distance to the seed (the keyword articles' mean
+embedding) up to which other articles match, null when there are too few keyword articles for a
+seed. `params` holds the matching and detection parameters as JSON. A recomputation replaces the
+row and every result of the topic in the run.
+
+## `user_topic_articles`
+
+Primary key `(user_topic_id, checkpoint_id, article_id)`: an article matched to a user topic, in
+the checkpoint of its period. `distance` is its cosine distance to the seed and `keyword_hit`
+whether it contains a keyword. Rows are deleted with their topic, checkpoint or article.
+
+## `user_topic_states`
+
+Primary key `(user_topic_id, checkpoint_id)`: one row per checkpoint from the topic's first match
+on, including periods without matches. `article_count` counts the period's matched articles and
+`window_articles` those of the trailing window of `window_periods` periods; `mean_distance` is
+their mean distance to the seed, null while the window is empty, and `keywords` their c-TF-IDF
+keywords as JSON (`term`, `weight`), carried forward while the window is empty.
+
+## `user_topic_signals`, `user_topic_signal_articles`, `user_topic_signal_keywords`
+
+The shifts of user topics, shaped like `shift_signals`, `shift_signal_articles` and
+`shift_signal_keywords` with `user_topic_id` in place of `topic_id`. Only `volume` and `drift`
+occur, unique on `(user_topic_id, checkpoint_id, signal_type)`; their candidates are the topic's
+matched articles, and `distance` is measured to the user topic's centroid in the run's PCA space.
+
 ## `daily_briefings`
 
 One row per day of a run, unique on `(checkpoint_id, day)`, where `checkpoint_id` is the
@@ -181,8 +225,13 @@ those of its run.
 
 ## `daily_briefing_items`
 
-Primary key `(briefing_id, kind, rank)`: an input of a briefing's prompt, in prompt order. `kind`
-is `topic` (with `topic_id` and its `article_count` that day), `shift` (with `signal_id`, an
-interpreted signal whose onset period overlaps the 7 days up to the briefing's day) or
-`outlier` (with `article_id`); the other reference columns are null. `cited` is true when the
-reply names the item. Rows are deleted with their briefing, signal or article.
+Primary key `(briefing_id, kind, rank)`: an input of a briefing's prompt, where `rank` is the
+number of its reference (`T3` is rank 3 of a `topic` or a `user_topic`, `S2` rank 2 of a `shift`
+or a `user_shift`). `kind` is `topic` (with `topic_id` and its `article_count` that day),
+`user_topic` (with `user_topic_id` and its matched `article_count` that day), `shift` (with
+`signal_id`, an interpreted signal whose onset period overlaps the 7 days up to the briefing's
+day), `user_shift` (a user topic's signal in that window, kept by its natural key
+`user_topic_id`, `shift_checkpoint_id` and `signal_type`, since recomputing a user topic replaces
+its signals) or `outlier` (with `article_id`); the other reference columns are null. `cited` is
+true when the reply names the item. Rows are deleted with their briefing, signal, user topic,
+checkpoint or article.

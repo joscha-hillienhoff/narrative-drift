@@ -11,6 +11,7 @@ const SECTIONS = [
   { section: "briefings", label: "Briefing", to: href.briefings },
   { section: "shifts", label: "Shifts", to: href.shifts },
   { section: "topics", label: "Topics", to: href.topics },
+  { section: "user-topics", label: "Your topics", to: href.userTopics },
   { section: "articles", label: "Articles", to: (run: string) => href.articles(run) },
   { section: "analyst", label: "Analyst", to: href.analyst },
 ] as const;
@@ -18,7 +19,7 @@ const SECTIONS = [
 type Section = (typeof SECTIONS)[number]["section"];
 
 function sectionOf(pathname: string): Section | null {
-  const match = /^\/runs\/[^/]+\/([a-z]+)/.exec(pathname);
+  const match = /^\/runs\/[^/]+\/([a-z-]+)/.exec(pathname);
   const found = SECTIONS.find((s) => s.section === match?.[1]);
   return found?.section ?? null;
 }

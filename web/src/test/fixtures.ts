@@ -17,6 +17,13 @@ import type {
   TopicDetail,
   TopicDiagnostics,
   TopicIndexEntry,
+  UserShiftDetail,
+  UserShiftSummary,
+  UserTopic,
+  UserTopicArticle,
+  UserTopicDetail,
+  UserTopicEntry,
+  UserTopicResult,
 } from "../api";
 
 const week = (n: number) => new Date(Date.UTC(2024, 0, 1 + 7 * n)).toISOString();
@@ -281,6 +288,7 @@ export const runSummary: PeriodSummary = {
   articles: 200,
   outliers: 12,
   topics: [],
+  user_topics: [],
 };
 
 export const daySummary: PeriodSummary = {
@@ -291,6 +299,7 @@ export const daySummary: PeriodSummary = {
     { topic_id: 3, label: "Solar panel recycling", article_count: 5 },
     { topic_id: 7, label: null, article_count: 2 },
   ],
+  user_topics: [{ user_topic_id: 4, name: "Grid storage", article_count: 3 }],
 };
 
 export const runArticles: RunArticle[] = [
@@ -388,6 +397,115 @@ export const llmUsage: LLMUsageRow[] = [
   },
 ];
 
+export const userTopic: UserTopic = {
+  id: 4,
+  name: "Grid storage",
+  description: "Batteries that store solar power for the grid.",
+  keywords: ["grid storage", "battery"],
+  created_at: "2024-02-01T08:00:00Z",
+  updated_at: "2024-02-01T08:00:00Z",
+};
+
+export const userTopicResult: UserTopicResult = {
+  run: "default",
+  keyword_articles: 3,
+  matched_articles: 5,
+  threshold: 0.231,
+  shifts: 1,
+  first_period_start: "2024-01-08T00:00:00Z",
+  last_period_start: "2024-01-15T00:00:00Z",
+  keywords: [
+    { term: "storage", weight: 0.41 },
+    { term: "battery", weight: 0.33 },
+  ],
+  computed_at: "2024-02-01T08:00:05Z",
+};
+
+export const userTopicEntry: UserTopicEntry = { ...userTopic, result: userTopicResult };
+
+export const userTopicDetail: UserTopicDetail = {
+  topic: userTopic,
+  result: userTopicResult,
+  history: [
+    {
+      checkpoint_id: 11,
+      period_start: "2024-01-08T00:00:00Z",
+      period_end: "2024-01-15T00:00:00Z",
+      article_count: 1,
+      window_articles: 1,
+      mean_distance: 0.12,
+      keywords: [{ term: "battery", weight: 0.5 }],
+    },
+    {
+      checkpoint_id: 12,
+      period_start: "2024-01-15T00:00:00Z",
+      period_end: "2024-01-22T00:00:00Z",
+      article_count: 4,
+      window_articles: 5,
+      mean_distance: 0.15,
+      keywords: [
+        { term: "storage", weight: 0.41 },
+        { term: "battery", weight: 0.33 },
+      ],
+    },
+  ],
+};
+
+export const userTopicArticle: UserTopicArticle = {
+  id: 501,
+  source: "example-news",
+  url: "https://news.example/solar-storage",
+  title: "Example Labs pairs recycled panels with battery storage",
+  published_at: "2024-01-16T09:00:00Z",
+  excerpt: "A pilot stores the output of recycled panels.",
+  checkpoint_id: 12,
+  distance: 0.08,
+  keyword_hit: true,
+};
+
+export const userShift: UserShiftSummary = {
+  id: 21,
+  run: "default",
+  user_topic_id: 4,
+  user_topic_name: "Grid storage",
+  signal_type: "volume",
+  score: 3.1,
+  checkpoint_id: 12,
+  period_start: "2024-01-15T00:00:00Z",
+  last_period_start: "2024-01-15T00:00:00Z",
+};
+
+export const userShiftDetail: UserShiftDetail = {
+  ...userShift,
+  reference_checkpoint_id: 11,
+  reference_period_start: "2024-01-08T00:00:00Z",
+  details: { articles: 4, mean: 0.5, stddev: 0.5, direction: "increase" },
+  keywords: [
+    {
+      term: "grid_storage",
+      change: "entered",
+      weight_before: null,
+      weight_after: 0.3,
+      rank_before: null,
+      rank_after: 2,
+    },
+  ],
+  articles: [
+    {
+      rank: 1,
+      article_id: 501,
+      source: "example-news",
+      url: "https://news.example/solar-storage",
+      title: "Example Labs pairs recycled panels with battery storage",
+      published_at: "2024-01-16T09:00:00Z",
+      categories: [],
+      distance: 0.08,
+      displacement: null,
+      summary: null,
+    },
+  ],
+};
+
 /** Two daily briefings, newest first. */
 export const briefings: BriefingSummary[] = [
   {
@@ -416,10 +534,28 @@ export const briefingDetail: BriefingDetail = {
   unknown_references: 0,
   created_at: week(5),
   topics: [
-    { rank: 1, topic_id: 3, label: "Solar panel recycling", article_count: 6, cited: true },
-    { rank: 2, topic_id: 8, label: null, article_count: 1, cited: false },
+    {
+      rank: 1,
+      topic_id: 3,
+      user_topic_id: null,
+      label: "Solar panel recycling",
+      article_count: 6,
+      cited: true,
+    },
+    {
+      rank: 2,
+      topic_id: null,
+      user_topic_id: userTopic.id,
+      label: userTopic.name,
+      article_count: 4,
+      cited: true,
+    },
+    { rank: 3, topic_id: 8, user_topic_id: null, label: null, article_count: 1, cited: false },
   ],
-  shifts: [{ ...shiftSummary, rank: 1, cited: true }],
+  shifts: [
+    { ...shiftSummary, rank: 1, cited: true },
+    { ...userShift, rank: 2, cited: true },
+  ],
   outliers: [
     {
       rank: 1,

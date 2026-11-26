@@ -7,7 +7,9 @@ deaths, volume spikes and centroid drift. Each flag is traced back to the articl
 that caused it. An optional LLM layer turns each flagged shift into a short before/after
 explanation, checks that the terms it cites really appear in the attributed articles, writes a
 daily briefing of each day's news, shifts and outliers, and records the token cost of every
-call. It runs on a public TechCrunch dataset that each user
+call. Users can also define topics of their own by a name and keywords; each run matches
+articles to them and flags their volume spikes and drift the same way, and the daily briefing
+covers them too. It runs on a public TechCrunch dataset that each user
 downloads, and `make demo` runs the whole pipeline offline on a small synthetic corpus, with no
 download and no API key.
 
@@ -43,7 +45,9 @@ the numbers are a check that the pipeline works end to end, not a benchmark.
 |---|---|
 | ![A drift signal with the narrative before and after, the model's assessment and its key figures](docs/screenshots/shift.png) | ![The topics of the demo run as cards with status, keywords and figures](docs/screenshots/topics.png) |
 
-![The daily briefing of the day the demo's invented exchange collapses: the headline, the day's news with its most active topics, and the history of earlier briefings](docs/screenshots/briefing.png)
+![The daily briefing of the day the demo's invented exchange collapses: the headline, the day's news with its most active topics, among them a user topic, and the history of earlier briefings](docs/screenshots/briefing.png)
+
+![Topic management: the demo's two user topics with their matched articles and shifts, and the detected topics as suggestions](docs/screenshots/user-topics.png)
 
 ### TechCrunch slice
 
@@ -100,11 +104,13 @@ flowchart LR
     kw --> topics
     emb --> topics[streaming topic model<br/>DenStream + c-TF-IDF,<br/>one checkpoint per period]
     topics --> signals[shift signals<br/>birth, death, volume, drift<br/>+ article and keyword attribution]
+    topics --> user[user topics<br/>keyword and embedding match,<br/>volume and drift]
     signals --> llm[LLM layer, optional<br/>labels, interpretations, daily briefings,<br/>grounding check, cost ledger]
     topics --> db[(PostgreSQL<br/>+ pgvector)]
     signals --> db
+    user --> db
     llm --> db
-    db --> api[read-only API<br/>FastAPI]
+    db --> api[API<br/>FastAPI]
     api --> ui[web UI<br/>React]
     db --> eval[evaluation<br/>event recall, cluster quality,<br/>labelled sample]
 ```
@@ -125,8 +131,9 @@ make demo-down     # removes the demo's containers and database
 
 It starts a throwaway database next to the app image ([demo/compose.yaml](demo/compose.yaml)),
 then `narrative-drift demo` loads the corpus and runs every step: keywords, the weekly topic
-model, signals, topic labels, interpretations and the daily briefings of two weeks (the week the
-invented exchange collapses and the last week of the corpus). It takes about a minute after the image is
+model, signals, the example user topics in [demo/user_topics.yaml](demo/user_topics.yaml), topic
+labels, interpretations and the daily briefings of two weeks (the week the invented exchange
+collapses and the last week of the corpus). It takes about a minute after the image is
 built; the API and the UI are then served on port 8000 (`DEMO_PORT` changes it). The same
 command runs against any database without Docker: `uv run narrative-drift demo`.
 
@@ -226,6 +233,7 @@ uv run narrative-drift topics run --period week
 uv run narrative-drift topics quality       # cluster-quality table per checkpoint
 uv run narrative-drift signals run          # births, deaths, volume spikes and centroid drift
 uv run narrative-drift signals list --type drift --type volume
+uv run narrative-drift user-topics run      # match and detect the shifts of user topics
 uv run narrative-drift label                # optional: LLM topic labels
 uv run narrative-drift interpret            # optional: LLM explanation of each signal
 uv run narrative-drift briefing             # optional: LLM daily briefing of each day
@@ -288,6 +296,20 @@ same result as one pass. Parameters are kept per run; `--recompute` replaces a r
 the score, the main keyword changes and the best-ranked article; `--type` restricts the table to
 `birth`, `death`, `volume` or `drift` and can be repeated.
 
+**User topics.** A user topic is a name, an optional description and up to 20 keywords, created
+through the API or the web UI and shared by all runs. `user-topics run --run NAME` matches each
+one against the run's articles, without a model or an LLM. The articles whose title or cleaned
+body contains a keyword as a whole word or phrase, ignoring case, define a *seed*: the mean of
+their embeddings. Every keyword article matches, and so does any other article whose cosine
+distance to the seed is within the 0.9 quantile of the keyword articles' distances, which picks
+up coverage that uses other words. A topic needs at least 3 keyword articles for a seed;
+otherwise nothing matches. Per checkpoint from its first match on, the matched articles of the
+trailing 7 periods give the topic a centroid in the run's PCA space and c-TF-IDF keywords, and
+the same volume and drift detection as for detected topics flags its shifts, with their
+keyword changes and attributed articles. The results are recomputed from scratch each time, and
+creating or changing a topic through the API recomputes it in every run; `user-topics list`
+prints the topics with their keyword and matched articles and shifts.
+
 **Labels.** `label --run NAME` gives each topic a short name and a one-sentence description,
 generated from its 15 keywords and the titles of its 8 articles nearest the topic's centre. A
 topic is labelled at its first checkpoint with articles and again once its keywords have moved
@@ -313,15 +335,21 @@ by rank, so a rank the model makes up is dropped.
 three short sections on the day's news, the shifts of the past 7 days and the articles that fitted
 no topic. The prompt shows the day's 6 most active topics with the titles of up to 3 of their
 articles, the interpreted shifts whose onset period overlaps the past 7 days with their
-interpretation, and the titles of the day's outliers (at most 40). From 3 shifts on, the model is
-asked to synthesise them rather than list them. Every input carries a reference such as `[T1]`,
+interpretation, and the titles of the day's outliers (at most 40). User topics computed in the
+run take part: they compete with the detected topics for the most active places by their matched
+articles of the day, marked as followed by the user, and their shifts in the window are listed
+with their gained and lost keywords, since they are not interpreted. From 3 shifts on, the model
+is asked to synthesise them rather than list them. Every input carries a reference such as `[T1]`,
 `[S2]` or `[O3]`, and the reply names the references it mentions. A reference that was not in the
 prompt is dropped and counted, and a briefing that names an unknown input, or none at all, is
 flagged as low grounding; the text itself is not checked. The topics, shifts and outliers shown
 to the model are stored with the briefing, marked by whether it mentions them. `--since` and
 `--until` choose the days (default: the days of the latest checkpoint), and `--regenerate`
 replaces briefings already written. `signals run --recompute` deletes the briefings of the run,
-since they describe its signals.
+since they describe its signals. A briefing keeps a user topic's shift by its topic, onset and
+type, so it survives the user topic being recomputed; deleting a user topic removes it from the
+briefings, and a briefing written before a user topic existed or changed is not rewritten until
+it is regenerated.
 
 All three commands store each result once and request only what is missing, so they can be
 interrupted and re-run; `--limit N` stops after N requests. Every answered request, even one
@@ -392,7 +420,7 @@ run so its results stay traceable.
 
 ## API
 
-`serve` starts a read-only HTTP API over the database, with the pipeline's results as JSON:
+`serve` starts an HTTP API over the database, with the pipeline's results as JSON:
 
 ```sh
 uv run narrative-drift serve                       # http://127.0.0.1:8000
@@ -400,8 +428,10 @@ uv run narrative-drift serve --host 0.0.0.0 --port 9000
 ```
 
 Interactive documentation is served at `/docs` and the OpenAPI schema at `/openapi.json`. The
-API has no endpoint that writes, runs a pipeline step or calls an LLM, and each request runs in a
-read-only transaction. It has no authentication; keep it on a trusted network.
+API's only writes are the definitions of user topics: creating or replacing one recomputes its
+results in every run (a few seconds on the demo), and deleting one removes them. No endpoint
+runs another pipeline step or calls an LLM, and every `GET` runs in a read-only transaction. It
+has no authentication; keep it on a trusted network.
 
 | endpoint | returns |
 |---|---|
@@ -413,7 +443,7 @@ read-only transaction. It has no authentication; keep it on a trusted network.
 | `GET /runs/{run}/topics/{topic_id}` | a topic's labels and its volume and keywords at every checkpoint |
 | `GET /runs/{run}/topics/{topic_id}/diagnostics` | per checkpoint the topic's mean distance to its centre, keyword stability and overlap with its label's keywords, its relabellings, and the articles nearest its centre |
 | `GET /runs/{run}/timeline` | article counts per topic for each checkpoint, plus shift markers; `since`, `until`, `topic_id` |
-| `GET /runs/{run}/summary` | articles, outliers and articles per topic published in a date range; `since`, `until` |
+| `GET /runs/{run}/summary` | articles, outliers, articles per topic and matched articles per user topic published in a date range; `since`, `until` |
 | `GET /runs/{run}/diagnostics` | per checkpoint the articles, outliers, topics, labelled share, keyword stability and shifts by type |
 | `GET /runs/{run}/articles` | the run's articles with the topic each was assigned to, or none for an outlier; `q`, `topic_id`, `outliers`, `since`, `until`, `order`, `limit`, `offset` |
 | `GET /runs/{run}/articles/{article_id}` | an article's topic assignment in the run |
@@ -422,6 +452,13 @@ read-only transaction. It has no authentication; keep it on a trusted network.
 | `GET /shifts` | signals; `run`, `type`, `classification`, `topic_id`, `article_id`, `q` (topic label, type or interpretation text), `since`, `until` (onset period), `order`, `limit`, `offset` |
 | `GET /shifts/{signal_id}` | a signal with its keyword changes, attributed articles, interpretation, grounding score and LLM call (provider, model, tokens, cost) |
 | `GET /articles/{article_id}`, `GET /articles/by-url?url=` | one article |
+| `GET /user-topics` | user topics by name, with their results in `run` if given: keyword and matched articles, threshold, shifts, first and last matched period, latest keywords; `run`, `keywords`, `limit`, `offset` |
+| `POST /user-topics`, `PUT /user-topics/{topic_id}` | create or replace a user topic from `name`, `description` and `keywords`, and recompute it in every run; `409` for a name in use |
+| `GET /user-topics/{topic_id}`, `DELETE /user-topics/{topic_id}` | a user topic's definition, or delete it with its results |
+| `GET /runs/{run}/user-topics/{topic_id}` | a user topic's results in the run, with its matched articles, mean distance to the seed and keywords at every checkpoint; `keywords` |
+| `GET /runs/{run}/user-topics/{topic_id}/articles` | its matched articles with their distance to the seed and whether they contain a keyword; `order`, `limit`, `offset` |
+| `GET /user-topic-shifts` | volume and drift signals of user topics; `run`, `user_topic_id`, `type`, `since`, `until`, `order`, `limit`, `offset` |
+| `GET /user-topic-shifts/{signal_id}` | a user topic's signal with its figures, keyword changes and attributed articles |
 
 Lists are paged with `limit` (default 50, at most 200) and `offset` and answer with `items`,
 `total`, `limit` and `offset`. Dates are `YYYY-MM-DD`, inclusive and in UTC. An unknown run,
@@ -433,17 +470,21 @@ default no CORS headers are sent.
 
 ## Web UI
 
-The web UI in `web/` (React, Vite and TypeScript) shows what the pipeline found, read-only. Its
-main navigation has six sections for the chosen run, and every filter is part of the address,
-so a filtered view can be bookmarked or shared:
+The web UI in `web/` (React, Vite and TypeScript) shows what the pipeline found and manages the
+user topics. Its main navigation has seven sections for the chosen run, and every filter is part
+of the address, so a filtered view can be bookmarked or shared. User topics carry a "Your topic"
+badge wherever they appear next to detected topics:
 
 - **Timeline**: a summary of one day or calendar week (articles, topics, outliers and the
   articles per topic, each leading to the matching articles), and the shifts of the chosen period
-  (a week, month, quarter, year or custom range) on a strip in time order and as cards.
+  (a week, month, quarter, year or custom range) on a strip in time order and as cards. The
+  shifts of user topics are merged in, the topic chips narrow the timeline to one user topic,
+  and the summary lists the matched articles per user topic.
 - **Briefing**: the newest daily briefing, or any earlier one from its history: the headline, the
-  day's news with its most active topics (each leading to the topic and to its articles of the
-  day), the shifts of the past 7 days as cards, the outliers it mentions, and how it was written
-  (model, tokens, cost and whether every input it names was in the prompt).
+  day's news with its most active topics, user topics among them (each leading to the topic and,
+  for a detected topic, to its articles of the day), the shifts of the past 7 days as cards, the
+  outliers it mentions, and how it was written (model, tokens, cost and whether every input it
+  names was in the prompt).
 - **Shifts**: every shift as a card, searchable and filtered by type, interpretation and topic.
   A shift's page shows the narrative before and after, the model's assessment with its term
   coverage, the figures the detection is based on and the attributed articles; its **analytics**
@@ -453,7 +494,13 @@ so a filtered view can be bookmarked or shared:
   unlabelled), keywords and figures, searchable and filtered by status. A topic's page shows its
   article volume with the shifts marked, its label history and its shifts; its **analytics** view
   shows keyword stability and label overlap over time, the relabellings, the driver articles and
-  the keyword history.
+  the keyword history. User topics are listed above the detected topics, and the source filter
+  shows one kind only. A user topic's page shows its definition, matched articles per period
+  with its shifts marked, its current keywords, its shifts and its matched articles; a shift of a
+  user topic shows its figures, keyword changes and articles.
+- **Your topics**: the topic management. Create a topic from a name, keywords and a
+  description, edit or delete it, and see its matched articles and shifts in the run; the
+  largest detected topics are offered as suggestions that prefill the form.
 - **Articles**: the run's articles, searchable and filtered by topic, date and outlier status. An
   article's page shows its text, the topic it was assigned to and the shifts it is attributed to.
 - **Analyst**: a dashboard of the run's health over a chosen range: outlier rate, keyword

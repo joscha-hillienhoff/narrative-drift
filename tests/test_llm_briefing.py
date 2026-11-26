@@ -23,6 +23,8 @@ from narrative_drift.llm.briefing_store import RunPeriod
 from narrative_drift.llm.calls import CallReport
 from narrative_drift.llm.providers import Completion, RecordingProvider
 from narrative_drift.signals.run import run_signals
+from narrative_drift.user_topics import store as user_store
+from narrative_drift.user_topics.run import UserTopicConfig, run_user_topics
 
 pytestmark = pytest.mark.db
 
@@ -230,6 +232,76 @@ def test_the_cli_generates_and_regenerates_from_recorded_replies(
         main(["briefing", "--run", "missing"])
     assert exit_info.value.code == 1
     assert "'missing' has no checkpoints" in capsys.readouterr().err
+
+
+def with_user_topic(engine: sa.Engine) -> date:
+    """Define a user topic on the bakery theme and match it; returns its drift's onset."""
+    with engine.begin() as conn:
+        user_store.create_topic(conn, "Bakery", "An invented bakery.", ["bread", "oven"])
+    run_user_topics(engine, RUN, UserTopicConfig(), SIGNAL_CONFIG)
+    ((onset,),) = _rows(
+        engine,
+        "SELECT c.period_start::date FROM user_topic_signals s "
+        "JOIN topic_checkpoints c ON c.id = s.checkpoint_id WHERE s.signal_type = 'drift'",
+    )
+    return onset
+
+
+def _reference(prompt: str, fragment: str) -> str:
+    """The reference of the prompt's input line that contains `fragment`."""
+    (line,) = [line for line in prompt.splitlines() if line.startswith("- [") and fragment in line]
+    return line[3 : line.index("]")]
+
+
+USER_ITEMS = (
+    "SELECT i.kind, i.rank, i.cited, i.user_topic_id, c.period_start::date AS onset, "
+    "i.signal_type, i.article_count FROM daily_briefing_items i "
+    "LEFT JOIN topic_checkpoints c ON c.id = i.shift_checkpoint_id "
+    "WHERE i.kind IN ('user_topic', 'user_shift') ORDER BY i.kind"
+)
+
+
+def test_user_topics_and_their_shifts_are_inputs(seeded: sa.Engine) -> None:
+    onset = with_user_topic(seeded)
+    first = Scribe()
+    run_briefings(seeded, RUN, first, onset, onset)
+    (prompt,) = first.prompts
+    # The user topic competes for the most active places, and its shift is not interpreted.
+    topic_ref = _reference(prompt, "Bakery (followed by the user) (")
+    shift_ref = _reference(prompt, "Bakery (followed by the user), period starting")
+    assert topic_ref.startswith("T") and shift_ref.startswith("S")
+    assert f"period starting {onset}: drift, not interpreted. Keywords gained: " in prompt
+    assert "Topics marked as followed by the user were defined by the user" in prompt
+    assert "Shifts of topics followed by the user were not interpreted" in prompt
+
+    run_briefings(seeded, RUN, Scribe(topic_ref, shift_ref), onset, onset, regenerate=True)
+    (user_topic_id,) = _rows(seeded, "SELECT id FROM user_topics").pop()
+    user_shift, user_topic = _rows(seeded, USER_ITEMS)
+    assert (user_topic.kind, user_topic.rank, user_topic.cited) == (
+        "user_topic",
+        int(topic_ref[1:]),
+        True,
+    )
+    assert (user_topic.user_topic_id, user_topic.article_count > 0) == (user_topic_id, True)
+    assert (user_shift.kind, user_shift.rank, user_shift.cited) == (
+        "user_shift",
+        int(shift_ref[1:]),
+        True,
+    )
+    assert (user_shift.user_topic_id, user_shift.onset, user_shift.signal_type) == (
+        user_topic_id,
+        onset,
+        "drift",
+    )
+
+    # Recomputing the user topic replaces its signals, but the briefing keeps the shift by key;
+    # deleting the user topic removes it from the briefing.
+    run_user_topics(seeded, RUN, UserTopicConfig(), SIGNAL_CONFIG)
+    assert len(_rows(seeded, USER_ITEMS)) == 2
+    with seeded.begin() as conn:
+        assert user_store.delete_topic(conn, user_topic_id)
+    assert _rows(seeded, USER_ITEMS) == []
+    assert len(_rows(seeded, BRIEFINGS)) == 1
 
 
 def test_days_lie_inside_checkpoint_periods() -> None:

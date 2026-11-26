@@ -1,0 +1,10 @@
+# Example user topics that `narrative-drift demo` adds to the demo database when no user topic
+# of the same name exists. They are invented, like the corpus they are matched against.
+
+user_topics:
+  - name: Lumora Labs
+    description: The AI startup Lumora Labs and its Lumora Assist chatbot.
+    keywords: [Lumora Labs, Lumora Assist]
+  - name: Battery safety
+    description: Electric-car batteries, their plants and their fire risk.
+    keywords: [battery, batteries]

@@ -3,10 +3,13 @@
 The briefing of a day is built from three inputs, all read from the run:
 
 - the day's most active topics, by the articles published that day, each with the headlines of
-  its articles nearest the topic's centre (real headlines, not summaries);
-- the interpreted shifts whose onset period overlaps the trailing window of `window_days` days
-  ending on the day, with their interpretation (before and after for a drift or volume signal,
-  the summary for a birth or death); signals without an interpretation are left out;
+  its articles nearest the topic's centre (real headlines, not summaries); user topics matched
+  in the run compete for these places with the detected topics, their headlines nearest the
+  user topic's seed;
+- the shifts whose onset period overlaps the trailing window of `window_days` days ending on
+  the day: those of detected topics with their interpretation (before and after for a drift or
+  volume signal, the summary for a birth or death), leaving out signals without one, and those
+  of user topics, which are not interpreted, with their gained and lost keywords;
 - the day's outlier articles, the articles the topic model assigned to no topic.
 
 The articles of a day are those the checkpoint whose period contains the day processed, so a
@@ -22,7 +25,7 @@ briefings are regenerated, which replaces each stored briefing once its new repl
 
 import logging
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from functools import partial
 
@@ -62,6 +65,8 @@ class BriefingConfig:
     """Outlier headlines shown at most; the prompt still states the day's total."""
     name_keywords: int = 5
     """Keywords naming a topic that has no label yet."""
+    shift_keywords: int = 5
+    """Gained and lost keywords shown, each, for a user topic's shift."""
 
 
 @dataclass(frozen=True)
@@ -87,67 +92,123 @@ def _request(
     counts = store.day_counts(conn, checkpoint_id, day)
     if counts.articles == 0:
         return None
-    active = counts.per_topic[: config.top_topics]
-    shifts = store.window_shifts(conn, run_name, day - timedelta(days=config.window_days - 1), day)
+    # Detected and user topics compete for the most active places by their articles of the
+    # day; on a tie, detected topics come first.
+    active = sorted(
+        [(n, store.TOPIC, topic_id) for topic_id, n in counts.per_topic]
+        + [(n, store.USER_TOPIC, t) for t, n in store.user_topic_counts(conn, checkpoint_id, day)],
+        key=lambda entry: (-entry[0], entry[1] == store.USER_TOPIC, entry[2]),
+    )[: config.top_topics]
+    first_day = day - timedelta(days=config.window_days - 1)
+    # Both kinds of shift by onset; on the same onset, detected topics' shifts come first.
+    shifts: list[store.WindowShift | store.WindowUserShift] = sorted(
+        [
+            *store.window_shifts(conn, run_name, first_day, day),
+            *store.window_user_shifts(conn, run_name, first_day, day, config.shift_keywords),
+        ],
+        key=lambda s: (s.period_start, isinstance(s, store.WindowUserShift)),
+    )
     outliers = store.outliers(conn, checkpoint_id, day, config.outlier_cap)
     names = store.topic_names(
         conn,
         run_name,
         checkpoint_id,
-        sorted({t for t, _ in active} | {s.topic_id for s in shifts}),
+        sorted(
+            {t for _, kind, t in active if kind == store.TOPIC}
+            | {s.topic_id for s in shifts if isinstance(s, store.WindowShift)}
+        ),
         config.name_keywords,
     )
+    user_names = store.user_topic_names(
+        conn,
+        sorted(
+            {t for _, kind, t in active if kind == store.USER_TOPIC}
+            | {s.user_topic_id for s in shifts if isinstance(s, store.WindowUserShift)}
+        ),
+    )
+
+    topics: list[BriefingTopic] = []
+    items: list[store.Item] = []
+    for rank, (n, kind, topic_id) in enumerate(active, start=1):
+        if kind == store.TOPIC:
+            titles = store.topic_titles(conn, checkpoint_id, topic_id, day, config.titles_per_topic)
+            topics.append(BriefingTopic(rank, names[topic_id], n, titles))
+            items.append(store.Item(kind, rank, False, topic_id=topic_id, article_count=n))
+        else:
+            titles = store.user_topic_titles(
+                conn, checkpoint_id, topic_id, day, config.titles_per_topic
+            )
+            topics.append(BriefingTopic(rank, user_names[topic_id], n, titles, user=True))
+            items.append(store.Item(kind, rank, False, user_topic_id=topic_id, article_count=n))
+
+    briefing_shifts: list[BriefingShift] = []
+    for rank, s in enumerate(shifts, start=1):
+        direction = s.details.get("direction")
+        if isinstance(s, store.WindowShift):
+            briefing_shifts.append(
+                BriefingShift(
+                    rank,
+                    names[s.topic_id],
+                    s.signal_type,
+                    s.period_start,
+                    classification=s.classification,
+                    direction=direction,
+                    before=s.before_summary,
+                    after=s.after_summary,
+                    summary=s.summary,
+                )
+            )
+            items.append(store.Item(store.SHIFT, rank, False, signal_id=s.signal_id))
+        else:
+            briefing_shifts.append(
+                BriefingShift(
+                    rank,
+                    user_names[s.user_topic_id],
+                    s.signal_type,
+                    s.period_start,
+                    direction=direction,
+                    user=True,
+                    gained=s.gained,
+                    lost=s.lost,
+                )
+            )
+            items.append(
+                store.Item(
+                    store.USER_SHIFT,
+                    rank,
+                    False,
+                    user_topic_id=s.user_topic_id,
+                    shift_checkpoint_id=s.checkpoint_id,
+                    signal_type=s.signal_type,
+                )
+            )
+
+    items += [
+        store.Item(store.OUTLIER, rank, False, article_id=article_id)
+        for rank, (article_id, _) in enumerate(outliers, start=1)
+    ]
     briefing = BriefingInput(
         day=day,
         window_days=config.window_days,
         article_count=counts.articles,
         outlier_count=counts.outliers,
         topic_count=len(counts.per_topic),
-        topics=[
-            BriefingTopic(
-                rank,
-                names[topic_id],
-                n,
-                store.topic_titles(conn, checkpoint_id, topic_id, day, config.titles_per_topic),
-            )
-            for rank, (topic_id, n) in enumerate(active, start=1)
-        ],
-        shifts=[
-            BriefingShift(
-                rank,
-                names[s.topic_id],
-                s.signal_type,
-                s.period_start,
-                classification=s.classification,
-                direction=s.details.get("direction"),
-                before=s.before_summary,
-                after=s.after_summary,
-                summary=s.summary,
-            )
-            for rank, s in enumerate(shifts, start=1)
-        ],
+        topics=topics,
+        shifts=briefing_shifts,
         outliers=[
             BriefingOutlier(rank, title) for rank, (_, title) in enumerate(outliers, start=1)
         ],
     )
-    items = (
-        [
-            store.Item(store.TOPIC, rank, False, topic_id=topic_id, article_count=n)
-            for rank, (topic_id, n) in enumerate(active, start=1)
-        ]
-        + [
-            store.Item(store.SHIFT, rank, False, signal_id=s.signal_id)
-            for rank, s in enumerate(shifts, start=1)
-        ]
-        + [
-            store.Item(store.OUTLIER, rank, False, article_id=article_id)
-            for rank, (article_id, _) in enumerate(outliers, start=1)
-        ]
-    )
     return _Request(briefing, items, briefing_prompt(briefing, config.synthesis_threshold))
 
 
-_PREFIXES = {store.TOPIC: TOPIC_REF, store.SHIFT: SHIFT_REF, store.OUTLIER: OUTLIER_REF}
+_PREFIXES = {
+    store.TOPIC: TOPIC_REF,
+    store.USER_TOPIC: TOPIC_REF,
+    store.SHIFT: SHIFT_REF,
+    store.USER_SHIFT: SHIFT_REF,
+    store.OUTLIER: OUTLIER_REF,
+}
 
 
 def _save(
@@ -159,15 +220,7 @@ def _save(
     request: _Request,
 ) -> None:
     items = [
-        store.Item(
-            item.kind,
-            item.rank,
-            f"{_PREFIXES[item.kind]}{item.rank}" in parsed.references,
-            item.topic_id,
-            item.signal_id,
-            item.article_id,
-            item.article_count,
-        )
+        replace(item, cited=f"{_PREFIXES[item.kind]}{item.rank}" in parsed.references)
         for item in request.items
     ]
     values = {

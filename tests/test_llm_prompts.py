@@ -209,6 +209,40 @@ def test_briefing_prompt_references_every_input() -> None:
     assert briefing.references() == {"T1", "T2", "S1", "S2", "S3", "S4", "O1"}
 
 
+def test_briefing_prompt_marks_user_topics_and_their_uninterpreted_shifts() -> None:
+    plain = prompts.briefing_prompt(_briefing_input(SHIFTS), synthesis_threshold=3)
+    assert "followed by the user" not in plain
+
+    briefing = _briefing_input(
+        [
+            *SHIFTS[:1],
+            prompts.BriefingShift(
+                2,
+                "Bakery news",
+                "volume",
+                date(2024, 4, 15),
+                direction="increase",
+                user=True,
+                gained=["bread", "oven"],
+                lost=["flour"],
+            ),
+            prompts.BriefingShift(3, "Bakery news", "drift", date(2024, 4, 15), user=True),
+        ]
+    )
+    briefing.topics.append(prompts.BriefingTopic(3, "Bakery news", 2, ["Bread rises"], user=True))
+    prompt = prompts.briefing_prompt(briefing, synthesis_threshold=3)
+    assert "- [T3] Bakery news (followed by the user) (2 articles): Bread rises" in prompt
+    assert "Topics marked as followed by the user were defined by the user" in prompt
+    assert (
+        "- [S2] Bakery news (followed by the user), period starting 2024-04-15: volume increase "
+        "(more coverage than usual), not interpreted. Keywords gained: bread, oven; keywords "
+        "lost: flour."
+    ) in prompt
+    assert "period starting 2024-04-15: drift, not interpreted. No keyword changes." in prompt
+    assert "Shifts of topics followed by the user were not interpreted." in prompt
+    assert briefing.references() == {"T1", "T2", "T3", "S1", "S2", "S3", "O1"}
+
+
 def test_briefing_prompt_adapts_to_few_or_no_shifts_and_outliers() -> None:
     few = prompts.briefing_prompt(_briefing_input(SHIFTS[:1]), synthesis_threshold=3)
     assert "There is 1 shift, too few to synthesise." in few

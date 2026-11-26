@@ -1,7 +1,7 @@
 import { Link, useParams, useSearchParams } from "react-router";
 
 import { apiPath, type BriefingDetail, type BriefingSummary, type Page } from "../api";
-import { Band, Card, Stat } from "../components/Bits";
+import { Band, Card, Stat, UserTopicBadge } from "../components/Bits";
 import { ShiftCards } from "../components/ShiftCards";
 import { Async, Empty, ErrorState, Loading } from "../components/States";
 import { count, date, dateTime, topicName, usd } from "../format";
@@ -31,19 +31,29 @@ function TopicInputs({ briefing }: { briefing: BriefingDetail }) {
   return (
     <ul className="bar-list" aria-label="Most active topics of the day">
       {briefing.topics.map((t) => (
-        <li key={t.topic_id}>
+        <li key={t.rank}>
           <div className="bar-row">
-            <span className="bar-head">
-              <Link className="bar-name" to={href.topic(run, t.topic_id)}>
-                {topicName(t.topic_id, t.label)}
-              </Link>
-              <Link
-                className="nowrap"
-                to={href.articles(run, { topic: t.topic_id, since: day, until: day })}
-              >
-                {articles(t.article_count)}
-              </Link>
-            </span>
+            {t.user_topic_id !== null ? (
+              <span className="bar-head">
+                <span className="bar-name">
+                  <Link to={href.userTopic(run, t.user_topic_id)}>{t.label}</Link>{" "}
+                  <UserTopicBadge />
+                </span>
+                <span className="nowrap">{articles(t.article_count)}</span>
+              </span>
+            ) : (
+              <span className="bar-head">
+                <Link className="bar-name" to={href.topic(run, t.topic_id!)}>
+                  {topicName(t.topic_id!, t.label)}
+                </Link>
+                <Link
+                  className="nowrap"
+                  to={href.articles(run, { topic: t.topic_id!, since: day, until: day })}
+                >
+                  {articles(t.article_count)}
+                </Link>
+              </span>
+            )}
             <span className="bar-track">
               <span className="bar-fill" style={{ width: `${(t.article_count / max) * 100}%` }} />
             </span>

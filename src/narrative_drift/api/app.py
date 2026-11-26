@@ -45,7 +45,7 @@ def create_app(
         version=__version__,
         description=(
             "Read-only access to the topics, shift signals, interpretations and cost ledger "
-            "of a narrative-drift database."
+            "of a narrative-drift database, and the definitions of user topics."
         ),
     )
     app.state.engine = engine
@@ -53,7 +53,7 @@ def create_app(
         app.add_middleware(
             CORSMiddleware,
             allow_origins=list(cors_origins),
-            allow_methods=["GET"],
+            allow_methods=["GET", "POST", "PUT", "DELETE"],
             allow_headers=["*"],
         )
     app.include_router(router)
