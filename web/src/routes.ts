@@ -30,6 +30,8 @@ export interface ArticleFilter {
 /** Paths of the UI's pages, relative to its base. */
 export const href = {
   timeline: (name: string) => `${run(name)}/timeline`,
+  briefings: (name: string) => `${run(name)}/briefings`,
+  briefing: (name: string, day: string) => `${run(name)}/briefings/${day}`,
   shifts: (name: string) => `${run(name)}/shifts`,
   shift: (name: string, shiftId: number) => `${run(name)}/shifts/${shiftId}`,
   shiftAnalytics: (name: string, shiftId: number) => `${run(name)}/shifts/${shiftId}/analytics`,

@@ -20,6 +20,7 @@ from narrative_drift.topics.store import (
 )
 
 articles = sa.table("articles", sa.column("id", sa.BigInteger), sa.column("title", sa.Text))
+briefings = sa.table("daily_briefings", sa.column("checkpoint_id", sa.BigInteger))
 signal_checkpoints = sa.table(
     "signal_checkpoints",
     sa.column("checkpoint_id", sa.BigInteger),
@@ -130,7 +131,11 @@ def processed_params(conn: sa.Connection, checkpoint_ids: Sequence[int]) -> dict
 
 
 def delete_signals(conn: sa.Connection, checkpoint_ids: Sequence[int]) -> None:
-    """Remove the signals of the given checkpoints and mark them unprocessed."""
+    """Remove the signals of the given checkpoints and mark them unprocessed.
+
+    The daily briefings of these checkpoints go too: they were written from the signals.
+    """
+    conn.execute(sa.delete(briefings).where(briefings.c.checkpoint_id.in_(checkpoint_ids)))
     conn.execute(sa.delete(signals).where(signals.c.checkpoint_id.in_(checkpoint_ids)))
     conn.execute(
         sa.delete(signal_checkpoints).where(signal_checkpoints.c.checkpoint_id.in_(checkpoint_ids))

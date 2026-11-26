@@ -279,6 +279,49 @@ export interface LLMUsageRow {
   unpriced: number;
 }
 
+export interface BriefingSummary {
+  day: string;
+  headline: string;
+  article_count: number;
+  outlier_count: number;
+  low_grounding: boolean;
+}
+
+export interface BriefingTopic {
+  rank: number;
+  topic_id: number;
+  label: string | null;
+  article_count: number;
+  cited: boolean;
+}
+
+export interface BriefingShift extends ShiftSummary {
+  rank: number;
+  cited: boolean;
+}
+
+export interface BriefingArticle {
+  rank: number;
+  article_id: number;
+  title: string;
+  published_at: string;
+  cited: boolean;
+}
+
+export interface BriefingDetail extends BriefingSummary {
+  run: string;
+  checkpoint: CheckpointRef;
+  news_overview: string;
+  shifts_summary: string;
+  outliers_summary: string;
+  unknown_references: number;
+  created_at: string;
+  topics: BriefingTopic[];
+  shifts: BriefingShift[];
+  outliers: BriefingArticle[];
+  llm_call: LLMCall;
+}
+
 export class ApiError extends Error {
   readonly status: number | null;
 

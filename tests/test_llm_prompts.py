@@ -143,3 +143,103 @@ def test_death_prompt_has_no_articles_and_asks_for_no_cause() -> None:
     assert parsed.term_claims is None
     with pytest.raises(InvalidReply):
         prompts.parse_death('{"summary": " "}')
+
+
+SHIFTS = [
+    prompts.BriefingShift(
+        1,
+        "Invented bakeries",
+        "drift",
+        date(2024, 4, 8),
+        classification="content_shift",
+        before="Bread and ovens.",
+        after="Rockets.",
+    ),
+    prompts.BriefingShift(
+        2,
+        "Invented umbrellas",
+        "volume",
+        date(2024, 4, 8),
+        classification="volume_change",
+        direction="decrease",
+        before="Rain gear.",
+        after="Fewer rain gear stories.",
+    ),
+    prompts.BriefingShift(3, "Invented kites", "birth", date(2024, 4, 15), summary="Kites."),
+    prompts.BriefingShift(4, "Invented sleds", "death", date(2024, 4, 15), summary="Sleds."),
+]
+
+
+def _briefing_input(
+    shifts: list[prompts.BriefingShift], outliers: int = 1
+) -> prompts.BriefingInput:
+    return prompts.BriefingInput(
+        day=date(2024, 4, 16),
+        window_days=7,
+        article_count=5,
+        outlier_count=outliers,
+        topic_count=2,
+        topics=[
+            prompts.BriefingTopic(1, "Invented bakeries", 3, ["Bread rises", "Ovens heat"]),
+            prompts.BriefingTopic(2, "Topic 9 (keywords: kite, wind)", 1, ["Kites fly"]),
+        ],
+        shifts=shifts,
+        outliers=[prompts.BriefingOutlier(1, "An invented one-off story")][:outliers],
+    )
+
+
+def test_briefing_prompt_references_every_input() -> None:
+    briefing = _briefing_input(SHIFTS)
+    prompt = prompts.briefing_prompt(briefing, synthesis_threshold=3)
+    assert "for Tuesday 2024-04-16" in prompt
+    assert "5 articles were published: 4 in 2 topics and 1 outlier." in prompt
+    assert "- [T1] Invented bakeries (3 articles): Bread rises; Ovens heat" in prompt
+    assert "- [T2] Topic 9 (keywords: kite, wind) (1 article): Kites fly" in prompt
+    assert (
+        "- [S1] Invented bakeries, period starting 2024-04-08: drift, classified as a content "
+        "shift (a new event or subject). Before: Bread and ovens. After: Rockets."
+    ) in prompt
+    assert "[S2] Invented umbrellas, period starting 2024-04-08: volume decrease (less" in prompt
+    assert "Usually: Rain gear. In this period: Fewer rain gear stories." in prompt
+    assert "[S3] Invented kites, period starting 2024-04-15: new topic. Kites." in prompt
+    assert "[S4] Invented sleds, period starting 2024-04-15: topic ended" in prompt
+    assert "(1 in total, 1 shown):\n- [O1] An invented one-off story" in prompt
+    assert "There are 4 shifts. Open with a compact sentence" in prompt
+    assert "German" not in prompt
+    assert briefing.references() == {"T1", "T2", "S1", "S2", "S3", "S4", "O1"}
+
+
+def test_briefing_prompt_adapts_to_few_or_no_shifts_and_outliers() -> None:
+    few = prompts.briefing_prompt(_briefing_input(SHIFTS[:1]), synthesis_threshold=3)
+    assert "There is 1 shift, too few to synthesise." in few
+    none = prompts.briefing_prompt(_briefing_input([], outliers=0), synthesis_threshold=3)
+    assert "past 7 days (0 in total):\n(none)" in none
+    assert "There are no shifts. Write one sentence" in none
+    assert "(0 in total, 0 shown):\n(none)" in none
+    assert "There are no outlier articles." in none
+
+
+def test_parse_briefing_drops_unknown_references() -> None:
+    reply = json.dumps(
+        {
+            "headline": " A day of invented bread. ",
+            "news_overview": "Bakeries led.",
+            "shifts_summary": "One drift.",
+            "outliers_summary": "One outlier.",
+            "references": ["T1", "[s1]", "T7", "X"],
+        }
+    )
+    parsed = prompts.parse_briefing(reply, {"T1", "T2", "S1"})
+    assert parsed.headline == "A day of invented bread."
+    assert parsed.references == {"T1", "S1"}
+    assert parsed.unknown_references == 2
+    for bad in (
+        "[]",
+        '{"headline": "x", "news_overview": "y", "shifts_summary": "z", "outliers_summary": "w"}',
+        '{"headline": "", "news_overview": "y", "shifts_summary": "z", "outliers_summary": "w", '
+        '"references": []}',
+        '{"headline": "x", "news_overview": "y", "shifts_summary": "z", "outliers_summary": "w", '
+        '"references": [1]}',
+    ):
+        with pytest.raises(InvalidReply):
+            prompts.parse_briefing(bad, {"T1"})

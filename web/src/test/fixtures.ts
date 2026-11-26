@@ -3,6 +3,8 @@
 import type {
   Article,
   ArticleAssignment,
+  BriefingDetail,
+  BriefingSummary,
   CheckpointDiagnostics,
   LLMUsageRow,
   Page,
@@ -385,3 +387,65 @@ export const llmUsage: LLMUsageRow[] = [
     unpriced: 0,
   },
 ];
+
+/** Two daily briefings, newest first. */
+export const briefings: BriefingSummary[] = [
+  {
+    day: "2024-01-28",
+    headline: "Storage takes over the solar recycling story.",
+    article_count: 9,
+    outlier_count: 2,
+    low_grounding: false,
+  },
+  {
+    day: "2024-01-27",
+    headline: "A quiet Saturday for invented panels.",
+    article_count: 4,
+    outlier_count: 0,
+    low_grounding: false,
+  },
+];
+
+export const briefingDetail: BriefingDetail = {
+  ...briefings[0]!,
+  run: "default",
+  checkpoint: { id: 4, run: "default", period_start: week(3), period_end: week(4) },
+  news_overview: "Solar panel recycling led with 6 articles about battery storage.",
+  shifts_summary: "One topic drifted from subsidies to storage.",
+  outliers_summary: "Two articles matched no topic, one of them on a panel auction.",
+  unknown_references: 0,
+  created_at: week(5),
+  topics: [
+    { rank: 1, topic_id: 3, label: "Solar panel recycling", article_count: 6, cited: true },
+    { rank: 2, topic_id: 8, label: null, article_count: 1, cited: false },
+  ],
+  shifts: [{ ...shiftSummary, rank: 1, cited: true }],
+  outliers: [
+    {
+      rank: 1,
+      article_id: 601,
+      title: "Invented panel auction draws few bidders",
+      published_at: "2024-01-28T09:00:00Z",
+      cited: true,
+    },
+    {
+      rank: 2,
+      article_id: 602,
+      title: "Invented event tickets on sale",
+      published_at: "2024-01-28T11:00:00Z",
+      cited: false,
+    },
+  ],
+  llm_call: {
+    id: 21,
+    provider: "replay",
+    model: "demo-fixture",
+    prompt_version: "briefing-v1",
+    purpose: "daily_briefing",
+    input_tokens: 0,
+    output_tokens: 0,
+    cost_usd: 0,
+    latency_ms: 1,
+    cache_hit: true,
+  },
+};

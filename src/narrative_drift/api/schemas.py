@@ -412,3 +412,50 @@ class LLMUsageRow(BaseModel):
     output_tokens: int
     cost_usd: float = Field(description="Sum over the calls whose cost is known.")
     unpriced: int
+
+
+class BriefingSummary(BaseModel):
+    day: date
+    headline: str
+    article_count: int = Field(description="Articles of the run published on the day.")
+    outlier_count: int
+    low_grounding: bool = Field(
+        description="The reply named an input the prompt did not contain, or none of its inputs."
+    )
+
+
+class BriefingTopic(BaseModel):
+    rank: int
+    topic_id: int
+    label: str | None = Field(description="Label in effect at the briefing's checkpoint.")
+    article_count: int = Field(description="Articles of the topic published on the day.")
+    cited: bool = Field(description="The briefing names this input as one it mentions.")
+
+
+class BriefingShift(ShiftSummary):
+    rank: int
+    cited: bool
+
+
+class BriefingArticle(BaseModel):
+    rank: int
+    article_id: int
+    title: str
+    published_at: datetime
+    cited: bool
+
+
+class BriefingDetail(BriefingSummary):
+    run: str
+    checkpoint: CheckpointRef = Field(description="The checkpoint whose period holds the day.")
+    news_overview: str
+    shifts_summary: str
+    outliers_summary: str
+    unknown_references: int = Field(
+        description="References in the reply that the prompt did not contain."
+    )
+    created_at: datetime
+    topics: list[BriefingTopic] = Field(description="The day's most active topics, the input.")
+    shifts: list[BriefingShift] = Field(description="Interpreted shifts of the trailing window.")
+    outliers: list[BriefingArticle] = Field(description="The day's outliers shown to the model.")
+    llm_call: LLMCall

@@ -1688,6 +1688,87 @@ p > .badge {
   margin: 0;
 }
 
+/* Daily briefing */
+
+.briefing-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 19rem;
+  gap: 24px;
+  align-items: start;
+}
+
+.briefing-main {
+  min-width: 0;
+}
+
+.briefing-text {
+  margin: 0 0 20px;
+  max-width: 72ch;
+  font-size: 1.02rem;
+  line-height: 1.7;
+  color: var(--ink-secondary);
+}
+
+.briefing-more {
+  margin: 16px 0 0;
+  font-weight: 600;
+}
+
+.briefing-outliers {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.briefing-call {
+  margin-top: 14px;
+}
+
+.briefing-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.briefing-history a {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: inherit;
+  font-size: 0.85rem;
+}
+
+.briefing-history a:hover {
+  border-color: var(--accent-border);
+  text-decoration: none;
+}
+
+.briefing-history a[aria-current="page"] {
+  border-color: var(--accent-border);
+  background: var(--accent-bg);
+}
+
+.briefing-history-headline {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.briefing-pager {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
+  font-weight: 600;
+}
+
 .facts {
   display: flex;
   flex-wrap: wrap;
@@ -2050,6 +2131,8 @@ button.bar-row:hover .bar-name {
   .summary-card,
   .split-chart,
   .split-keywords,
+  .briefing-layout,
+  .briefing-outliers,
   .grid-lg {
     grid-template-columns: minmax(0, 1fr);
   }

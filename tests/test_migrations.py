@@ -22,6 +22,8 @@ TABLES = {
     "topic_labels",
     "shift_interpretations",
     "shift_interpretation_articles",
+    "daily_briefings",
+    "daily_briefing_items",
 }
 
 
@@ -131,7 +133,38 @@ def test_schema_accepts_a_full_chain_of_rows(engine: sa.Engine, test_database_ur
         ).scalar_one()
         assert distance == pytest.approx(0.0)
 
-        # Deleting a checkpoint removes its topic states and signals with their attribution.
+        briefing_id = conn.execute(
+            sa.text(
+                "INSERT INTO daily_briefings (checkpoint_id, day, headline, news_overview, "
+                "shifts_summary, outliers_summary, article_count, outlier_count, "
+                "unknown_references, low_grounding, llm_call_id) "
+                "VALUES (:id, '2026-01-05', 'h', 'n', 's', 'o', 1, 0, 0, false, "
+                "(SELECT id FROM llm_calls)) RETURNING id"
+            ),
+            {"id": checkpoint_id},
+        ).scalar_one()
+        conn.execute(
+            sa.text(
+                "INSERT INTO daily_briefing_items (briefing_id, kind, rank, topic_id, signal_id, "
+                "article_id, article_count, cited) VALUES "
+                "(:b, 'topic', 1, 1, NULL, NULL, 1, true), "
+                "(:b, 'shift', 1, NULL, :signal, NULL, NULL, true), "
+                "(:b, 'outlier', 1, NULL, NULL, :article, NULL, false)"
+            ),
+            {"b": briefing_id, "signal": signal_id, "article": article_id},
+        )
+        with pytest.raises(sa.exc.IntegrityError, match="ck_daily_briefing_items_kind"):  # noqa: SIM117
+            with conn.begin_nested():
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO daily_briefing_items (briefing_id, kind, rank, topic_id, "
+                        "cited) VALUES (:b, 'shift', 2, 1, true)"
+                    ),
+                    {"b": briefing_id},
+                )
+
+        # Deleting a checkpoint removes its topic states and signals with their attribution, and
+        # its daily briefings.
         conn.execute(sa.text("DELETE FROM topic_checkpoints"))
         for table in (
             "topic_states",
@@ -139,6 +172,8 @@ def test_schema_accepts_a_full_chain_of_rows(engine: sa.Engine, test_database_ur
             "shift_signal_articles",
             "shift_signal_keywords",
             "signal_checkpoints",
+            "daily_briefings",
+            "daily_briefing_items",
         ):
             assert conn.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
 

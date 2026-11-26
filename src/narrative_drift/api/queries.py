@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, distinct_on
 from narrative_drift import __version__
 from narrative_drift.api import schemas
 from narrative_drift.ingest import canonical_url
-from narrative_drift.llm import ledger
+from narrative_drift.llm import briefing_store, ledger
 from narrative_drift.llm.store import interpretation_articles, interpretations, topic_labels
 from narrative_drift.signals.store import signal_articles, signal_keywords, signals
 from narrative_drift.topics.periods import to_datetime
@@ -39,6 +39,22 @@ _KEYWORD_ORDER = sa.case(
 
 def _count(conn: sa.Connection, table: sa.TableClause) -> int:
     return conn.execute(sa.select(sa.func.count()).select_from(table)).scalar_one()
+
+
+def _llm_call(conn: sa.Connection, call_id: int) -> schemas.LLMCall:
+    call = conn.execute(sa.select(ledger.llm_calls).where(ledger.llm_calls.c.id == call_id)).one()
+    return schemas.LLMCall(
+        id=call.id,
+        provider=call.provider,
+        model=call.model,
+        prompt_version=call.prompt_version,
+        purpose=call.purpose,
+        input_tokens=call.input_tokens,
+        output_tokens=call.output_tokens,
+        cost_usd=None if call.cost_usd is None else float(call.cost_usd),
+        latency_ms=call.latency_ms,
+        cache_hit=call.cache_hit,
+    )
 
 
 # --- system and runs -------------------------------------------------------------------------
@@ -640,21 +656,7 @@ def shift(conn: sa.Connection, signal_id: int) -> schemas.ShiftDetail | None:
         interpretation = schemas.Interpretation(
             **{name: getattr(stored, name) for name in schemas.Interpretation.model_fields}
         )
-        call = conn.execute(
-            sa.select(ledger.llm_calls).where(ledger.llm_calls.c.id == stored.llm_call_id)
-        ).one()
-        llm_call = schemas.LLMCall(
-            id=call.id,
-            provider=call.provider,
-            model=call.model,
-            prompt_version=call.prompt_version,
-            purpose=call.purpose,
-            input_tokens=call.input_tokens,
-            output_tokens=call.output_tokens,
-            cost_usd=None if call.cost_usd is None else float(call.cost_usd),
-            latency_ms=call.latency_ms,
-            cache_hit=call.cache_hit,
-        )
+        llm_call = _llm_call(conn, stored.llm_call_id)
     return schemas.ShiftDetail(
         **_shift_summary(row, label),
         reference_checkpoint_id=row.reference_checkpoint_id,
@@ -942,4 +944,139 @@ def period_summary(
             )
             for row in per_topic
         ],
+    )
+
+
+# --- daily briefings -------------------------------------------------------------------------
+
+
+def _briefings_of(run: str) -> tuple[sa.Join, sa.ColumnElement[bool]]:
+    source = briefing_store.briefings.join(
+        checkpoints, checkpoints.c.id == briefing_store.briefings.c.checkpoint_id
+    )
+    return source, checkpoints.c.run_name == run
+
+
+def briefings(
+    conn: sa.Connection,
+    run: str,
+    since: date | None,
+    until: date | None,
+    limit: int,
+    offset: int,
+) -> schemas.Page[schemas.BriefingSummary]:
+    """A run's daily briefings from `since` to `until`, newest first."""
+    b = briefing_store.briefings.c
+    source, in_run = _briefings_of(run)
+    where = [in_run]
+    if since:
+        where.append(b.day >= since)
+    if until:
+        where.append(b.day <= until)
+    total = conn.execute(sa.select(sa.func.count()).select_from(source).where(*where)).scalar_one()
+    rows = conn.execute(
+        sa.select(b.day, b.headline, b.article_count, b.outlier_count, b.low_grounding)
+        .select_from(source)
+        .where(*where)
+        .order_by(b.day.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return schemas.Page(
+        items=[schemas.BriefingSummary(**row._asdict()) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+def briefing(conn: sa.Connection, run: str, day: date) -> schemas.BriefingDetail | None:
+    """The briefing of a run's day with the inputs it was written from."""
+    b, cp = briefing_store.briefings.c, checkpoints.c
+    source, in_run = _briefings_of(run)
+    row = conn.execute(
+        sa.select(b, cp.period_start, cp.period_end).select_from(source).where(in_run, b.day == day)
+    ).one_or_none()
+    if row is None:
+        return None
+    i = briefing_store.briefing_items.c
+    items = conn.execute(
+        sa.select(briefing_store.briefing_items)
+        .where(i.briefing_id == row.id)
+        .order_by(i.kind, i.rank)
+    ).all()
+    by_kind: dict[str, list[sa.Row]] = {}
+    for item in items:
+        by_kind.setdefault(item.kind, []).append(item)
+    topic_items = by_kind.get(briefing_store.TOPIC, [])
+    shift_items = by_kind.get(briefing_store.SHIFT, [])
+    outlier_items = by_kind.get(briefing_store.OUTLIER, [])
+
+    labels = _labels(conn, run, [item.topic_id for item in topic_items])
+    shift_rows = {
+        r.id: r
+        for r in conn.execute(
+            sa.select(*_SHIFT_COLUMNS)
+            .select_from(_shift_source())
+            .where(signals.c.id.in_([item.signal_id for item in shift_items]))
+        )
+    }
+    shift_labels = _labels(conn, run, [r.topic_id for r in shift_rows.values()])
+    titles = {
+        r.id: r
+        for r in conn.execute(
+            sa.select(articles.c.id, articles.c.title, articles.c.published_at).where(
+                articles.c.id.in_([item.article_id for item in outlier_items])
+            )
+        )
+    }
+    return schemas.BriefingDetail(
+        run=run,
+        day=row.day,
+        headline=row.headline,
+        article_count=row.article_count,
+        outlier_count=row.outlier_count,
+        low_grounding=row.low_grounding,
+        checkpoint=schemas.CheckpointRef(
+            id=row.checkpoint_id, run=run, period_start=row.period_start, period_end=row.period_end
+        ),
+        news_overview=row.news_overview,
+        shifts_summary=row.shifts_summary,
+        outliers_summary=row.outliers_summary,
+        unknown_references=row.unknown_references,
+        created_at=row.created_at,
+        topics=[
+            schemas.BriefingTopic(
+                rank=item.rank,
+                topic_id=item.topic_id,
+                label=label.label
+                if (label := _label_at(labels.get(item.topic_id), row.period_end))
+                else None,
+                article_count=item.article_count,
+                cited=item.cited,
+            )
+            for item in topic_items
+        ],
+        shifts=[
+            schemas.BriefingShift(
+                **_shift_summary(
+                    shift := shift_rows[item.signal_id],
+                    _label_at(shift_labels.get(shift.topic_id), shift.period_end),
+                ),
+                rank=item.rank,
+                cited=item.cited,
+            )
+            for item in shift_items
+        ],
+        outliers=[
+            schemas.BriefingArticle(
+                rank=item.rank,
+                article_id=item.article_id,
+                title=titles[item.article_id].title,
+                published_at=titles[item.article_id].published_at,
+                cited=item.cited,
+            )
+            for item in outlier_items
+        ],
+        llm_call=_llm_call(conn, row.llm_call_id),
     )

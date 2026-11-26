@@ -1,4 +1,5 @@
-"""Prompts for topic labels and shift interpretations, and parsers for the replies.
+"""Prompts for topic labels, shift interpretations and daily briefings, and parsers for the
+replies.
 
 Every prompt asks for a JSON object and names its fields. Articles are referred to by their
 rank in the prompt (`[Article N]`), never by a database ID; the caller maps ranks back to the
@@ -20,6 +21,7 @@ BIRTH_VERSION = "birth-v1"
 DEATH_VERSION = "death-v1"
 VOLUME_VERSION = "volume-v1"
 DRIFT_VERSION = "drift-v1"
+BRIEFING_VERSION = "briefing-v1"
 
 MAX_LABEL_LENGTH = 60
 MAX_DESCRIPTION_LENGTH = 200
@@ -316,4 +318,216 @@ def parse_drift(content: str, terms: Sequence[str], ranks: set[int]) -> Interpre
         justification=_text(data, "justification"),
         article_summaries=_article_summaries(data, ranks),
         term_claims=_term_claims(data, set(terms), ranks),
+    )
+
+
+# --- daily briefing --------------------------------------------------------------------------
+
+TOPIC_REF = "T"
+SHIFT_REF = "S"
+OUTLIER_REF = "O"
+
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_CLASSIFICATION_NAMES = {
+    CONTENT_SHIFT: "a content shift (a new event or subject)",
+    NARRATIVE_SHIFT: "a narrative shift (the same subject, framed differently)",
+    VOLUME_CHANGE: "a volume change (the usual subject, with more or less coverage)",
+}
+
+
+@dataclass(frozen=True)
+class BriefingTopic:
+    """One of the day's most active topics, with real headlines rather than summaries."""
+
+    rank: int
+    name: str
+    article_count: int
+    titles: list[str]
+
+
+@dataclass(frozen=True)
+class BriefingShift:
+    """An interpreted shift in the briefing's window. `before` and `after` are set for drift
+    and volume, `summary` for birth and death."""
+
+    rank: int
+    topic: str
+    signal_type: str
+    period_start: date
+    classification: str | None = None
+    direction: str | None = None
+    before: str | None = None
+    after: str | None = None
+    summary: str | None = None
+
+
+@dataclass(frozen=True)
+class BriefingOutlier:
+    """One of the day's articles that matched no topic."""
+
+    rank: int
+    title: str
+
+
+@dataclass(frozen=True)
+class BriefingInput:
+    day: date
+    window_days: int
+    article_count: int
+    outlier_count: int
+    """Every outlier of the day; `outliers` may show fewer."""
+    topic_count: int
+    """Topics with at least one article on the day; `topics` shows the most active."""
+    topics: list[BriefingTopic]
+    shifts: list[BriefingShift]
+    outliers: list[BriefingOutlier]
+
+    def references(self) -> set[str]:
+        return (
+            {f"{TOPIC_REF}{t.rank}" for t in self.topics}
+            | {f"{SHIFT_REF}{s.rank}" for s in self.shifts}
+            | {f"{OUTLIER_REF}{o.rank}" for o in self.outliers}
+        )
+
+
+@dataclass(frozen=True)
+class Briefing:
+    headline: str
+    news_overview: str
+    shifts_summary: str
+    outliers_summary: str
+    references: set[str]
+    """References of the prompt's inputs the briefing says it mentions."""
+    unknown_references: int
+    """References the reply names that the prompt did not contain; dropped."""
+
+
+def _counted(n: int, noun: str) -> str:
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def _topics_block(topics: Sequence[BriefingTopic]) -> str:
+    if not topics:
+        return "(no topic had articles on this day)"
+    return "\n".join(
+        f"- [{TOPIC_REF}{t.rank}] {t.name} ({_counted(t.article_count, 'article')}): "
+        + ("; ".join(t.titles) or "(no headlines)")
+        for t in topics
+    )
+
+
+def _shift_line(shift: BriefingShift) -> str:
+    head = f"- [{SHIFT_REF}{shift.rank}] {shift.topic}, period starting {shift.period_start}: "
+    classified = (
+        f", classified as {_CLASSIFICATION_NAMES[shift.classification]}"
+        if shift.classification in _CLASSIFICATION_NAMES
+        else ""
+    )
+    if shift.signal_type == "drift":
+        return f"{head}drift{classified}. Before: {shift.before} After: {shift.after}"
+    if shift.signal_type == "volume":
+        amount = "more" if shift.direction == "increase" else "less"
+        return (
+            f"{head}volume {shift.direction} ({amount} coverage than usual){classified}. "
+            f"Usually: {shift.before} In this period: {shift.after}"
+        )
+    if shift.signal_type == "birth":
+        return f"{head}new topic. {shift.summary}"
+    return f"{head}topic ended (it stopped receiving articles). {shift.summary}"
+
+
+def _shifts_instruction(count: int, window_days: int, synthesis_threshold: int) -> str:
+    if count == 0:
+        return (
+            "There are no shifts. Write one sentence saying that the tracked topics were "
+            f"stable over the past {window_days} days, and nothing else."
+        )
+    if count < synthesis_threshold:
+        return (
+            f"There {'is 1 shift' if count == 1 else f'are {count} shifts'}, too few to "
+            "synthesise. State each plainly in one sentence, naming its topic and what changed. "
+            "Do not invent a common thread."
+        )
+    return (
+        f"There are {count} shifts. Open with a compact sentence giving the count and the "
+        "topics, then write two to four sentences synthesising them. Point out a common thread "
+        "across topics only if the inputs support one; do not force one."
+    )
+
+
+def _outliers_instruction(total: int) -> str:
+    if total == 0:
+        return (
+            "There are no outlier articles. Write one sentence saying that every article of the "
+            "day matched a tracked topic."
+        )
+    return (
+        "First a compact sentence with the total number of outliers. Then two to four sentences "
+        "on their substance: point out topical overlaps between two or more outliers if there "
+        "are any, and any outlier clearly connected to the day's main topics although it was not "
+        "assigned to one. Leave out promotional or administrative pieces (event tickets, deal "
+        "roundups, sponsored posts) without saying so. Do not list every title; name at most "
+        "four."
+    )
+
+
+def briefing_prompt(briefing: BriefingInput, synthesis_threshold: int) -> str:
+    day = briefing.day
+    shown = len(briefing.outliers)
+    outliers = (
+        "\n".join(f"- [{OUTLIER_REF}{o.rank}] {o.title}" for o in briefing.outliers) or "(none)"
+    )
+    shifts = "\n".join(_shift_line(s) for s in briefing.shifts) or "(none)"
+    shifts_instruction = _shifts_instruction(
+        len(briefing.shifts), briefing.window_days, synthesis_threshold
+    )
+    return (
+        "You are writing a short daily briefing on the news tracked by a narrative-shift "
+        f"detection system, for {_WEEKDAYS[day.weekday()]} {day.isoformat()}. You get three "
+        "inputs: the day's most active topics with headlines of their articles, the shifts "
+        f"detected in the past {briefing.window_days} days, and the day's outlier articles "
+        "(articles that matched no tracked topic). Every input has a reference such as [T1], "
+        "[S1] or [O1]. Base the briefing only on these inputs: do not add facts, names or "
+        "numbers that are not in them.\n\n"
+        f"On this day {_counted(briefing.article_count, 'article')} "
+        f"{'was' if briefing.article_count == 1 else 'were'} published: "
+        f"{briefing.article_count - briefing.outlier_count} in "
+        f"{_counted(briefing.topic_count, 'topic')} and "
+        f"{_counted(briefing.outlier_count, 'outlier')}.\n\n"
+        "The day's most active topics (articles on the day, headlines):\n"
+        f"{_topics_block(briefing.topics)}\n\n"
+        f"Shifts detected in the past {briefing.window_days} days "
+        f"({len(briefing.shifts)} in total):\n{shifts}\n\n"
+        "The kinds of shift are different claims. A drift means that the subject matter of a "
+        "topic changed. A volume change means that the same subject received much more or less "
+        "coverage than usual, without any claim that its content changed. A new topic is a "
+        "story that started to be covered; an ended topic stopped receiving articles. Do not "
+        "describe them in the same terms or blur the distinction.\n\n"
+        f"The day's outlier articles ({briefing.outlier_count} in total, {shown} shown):\n"
+        f"{outliers}\n\n"
+        "Reply with only a JSON object with these fields:\n"
+        '"headline": one sentence capturing the character of the day.\n'
+        '"news_overview": first a compact sentence naming the busiest topics and their article '
+        "counts, then two to four sentences on what those topics covered on the day, drawing "
+        "on the headlines rather than restating counts.\n"
+        f'"shifts_summary": {shifts_instruction}\n'
+        f'"outliers_summary": {_outliers_instruction(briefing.outlier_count)}\n'
+        '"references": a list of the references of every input the briefing mentions, such as '
+        '["T1", "S2", "O3"]. List only references given above.'
+    )
+
+
+def parse_briefing(content: str, references: set[str]) -> Briefing:
+    data = _load(content)
+    cited = data.get("references")
+    if not isinstance(cited, list) or not all(isinstance(ref, str) for ref in cited):
+        raise InvalidReply("field 'references' is not a list of strings")
+    named = {ref.strip().strip("[]").upper() for ref in cited}
+    return Briefing(
+        headline=_text(data, "headline"),
+        news_overview=_text(data, "news_overview"),
+        shifts_summary=_text(data, "shifts_summary"),
+        outliers_summary=_text(data, "outliers_summary"),
+        references=named & references,
+        unknown_references=len(named - references),
     )

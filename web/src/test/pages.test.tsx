@@ -32,6 +32,7 @@ describe("navigation", () => {
     const links = within(nav).getAllByRole("link");
     expect(links.map((link) => link.textContent)).toEqual([
       "Timeline",
+      "Briefing",
       "Shifts",
       "Topics",
       "Articles",
@@ -483,6 +484,122 @@ describe("article detail", () => {
 
     expect(await screen.findByText("This run did not process the article.")).toBeInTheDocument();
     expect(screen.getByText("No shift is attributed to this article.")).toBeInTheDocument();
+  });
+});
+
+describe("daily briefing", () => {
+  const history = "/runs/default/briefings?limit=10&offset=0";
+  const briefingRoutes = {
+    ...base,
+    [history]: fixtures.page(fixtures.briefings),
+    "/runs/default/briefings?limit=1": fixtures.page(fixtures.briefings.slice(0, 1), 2),
+    "/runs/default/briefings/2024-01-28": fixtures.briefingDetail,
+  };
+
+  it("opens the latest briefing with its sections, linked inputs and history", async () => {
+    mockApi(briefingRoutes);
+    renderAt("/runs/default/briefings");
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Storage takes over the solar recycling story.",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Sunday, 28 January 2024")).toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("link", { name: "Briefing" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+
+    const news = screen.getByText("News of the day").closest("section")!;
+    expect(within(news).getByText(/led with 6 articles/)).toBeInTheDocument();
+    const topics = within(news).getByRole("list", { name: "Most active topics of the day" });
+    expect(within(topics).getByRole("link", { name: "Solar panel recycling" })).toHaveAttribute(
+      "href",
+      "/runs/default/topics/3",
+    );
+    expect(within(topics).getByRole("link", { name: "6 articles" })).toHaveAttribute(
+      "href",
+      "/runs/default/articles?topic=3&since=2024-01-28&until=2024-01-28",
+    );
+    expect(within(topics).getByRole("link", { name: "Topic 8" })).toBeInTheDocument();
+    expect(within(topics).getAllByText("Not mentioned in the briefing")).toHaveLength(1);
+
+    const shifts = screen.getByText("Shifts of the past 7 days").closest("section")!;
+    expect(within(shifts).getByText("One topic drifted from subsidies to storage.")).toBeVisible();
+    expect(within(shifts).getByRole("link", { name: /Solar panel recycling/ })).toHaveAttribute(
+      "href",
+      "/runs/default/shifts/11",
+    );
+
+    const outliers = screen.getByText("What did not fit").closest("section")!;
+    expect(
+      within(outliers).getByRole("link", { name: /Invented panel auction draws few bidders/ }),
+    ).toHaveAttribute("href", "/runs/default/articles/601");
+    expect(within(outliers).queryByText("Invented event tickets on sale")).toBeNull();
+    expect(
+      within(outliers).getByRole("link", { name: "All 2 outliers of the day" }),
+    ).toHaveAttribute(
+      "href",
+      "/runs/default/articles?since=2024-01-28&until=2024-01-28&outliers=1",
+    );
+
+    expect(screen.getByText("Every input it names was in the prompt")).toBeInTheDocument();
+    expect(screen.getByText("demo-fixture")).toBeInTheDocument();
+    expect(screen.getByText("Replayed from a recording")).toBeInTheDocument();
+
+    const list = screen.getByRole("list", { name: "Daily briefings, newest first" });
+    const entries = within(list).getAllByRole("link");
+    expect(entries[0]).toHaveAttribute("aria-current", "page");
+    expect(entries[1]).toHaveAttribute("href", "/runs/default/briefings/2024-01-27");
+  });
+
+  it("opens an earlier day from the history and flags weak grounding", async () => {
+    const { requests } = mockApi({
+      ...briefingRoutes,
+      "/runs/default/briefings/2024-01-27": {
+        ...fixtures.briefingDetail,
+        ...fixtures.briefings[1],
+        low_grounding: true,
+        unknown_references: 1,
+        outliers: [],
+        shifts: [],
+      },
+    });
+    renderAt("/runs/default/briefings/2024-01-28");
+
+    const list = await screen.findByRole("list", { name: "Daily briefings, newest first" });
+    await userEvent.click(within(list).getByRole("link", { name: /A quiet Saturday/ }));
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "A quiet Saturday for invented panels.",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("It named 1 input that was not in the prompt")).toBeInTheDocument();
+    expect(screen.getByText("No interpreted shift in the past 7 days.")).toBeInTheDocument();
+    expect(within(list).getByRole("link", { name: /A quiet Saturday/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    // A day in the address needs no request for the latest briefing.
+    expect(requests).not.toContain(normalise("/runs/default/briefings?limit=1"));
+  });
+
+  it("explains how to write the first briefing", async () => {
+    mockApi({
+      ...base,
+      [history]: fixtures.page([]),
+      "/runs/default/briefings?limit=1": fixtures.page([]),
+    });
+    renderAt("/runs/default/briefings");
+
+    expect(await screen.findByText("No daily briefing yet")).toBeInTheDocument();
+    expect(screen.getByText("narrative-drift briefing --run default")).toBeInTheDocument();
+    expect(screen.getByText("No earlier briefings.")).toBeInTheDocument();
   });
 });
 

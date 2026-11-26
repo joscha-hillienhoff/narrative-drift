@@ -5,6 +5,7 @@ import { useLayout } from "./layoutContext";
 import { AnalystPage } from "./pages/AnalystPage";
 import { ArticlePage } from "./pages/ArticlePage";
 import { ArticlesPage } from "./pages/ArticlesPage";
+import { BriefingPage } from "./pages/BriefingPage";
 import { HomePage } from "./pages/HomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { ShiftAnalyticsPage } from "./pages/ShiftAnalyticsPage";
@@ -43,6 +44,8 @@ export function App() {
         <Route index element={<HomePage />} />
         <Route path="runs/:run" element={<RunIndex />} />
         <Route path="runs/:run/timeline" element={<TimelinePage />} />
+        <Route path="runs/:run/briefings" element={<BriefingPage />} />
+        <Route path="runs/:run/briefings/:day" element={<BriefingPage />} />
         <Route path="runs/:run/shifts" element={<ShiftsPage />} />
         <Route path="runs/:run/shifts/:shiftId" element={<ShiftPage />} />
         <Route path="runs/:run/shifts/:shiftId/analytics" element={<ShiftAnalyticsPage />} />
