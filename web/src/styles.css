@@ -620,7 +620,9 @@ section {
 select,
 input[type="date"],
 input[type="week"],
-input[type="search"] {
+input[type="search"],
+input[type="text"],
+textarea {
   font: inherit;
   font-size: 0.92rem;
   color: var(--ink);
@@ -2035,6 +2037,230 @@ button.bar-row:hover .bar-name {
 }
 
 /* Narrow screens */
+
+/* User topics */
+
+textarea {
+  height: auto;
+  padding: 10px 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.badge-user {
+  background: var(--violet-bg);
+  color: var(--violet-ink);
+}
+
+.pill-user[aria-pressed="true"],
+.pill-user[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--violet-bg);
+  color: var(--violet-ink);
+  border-color: var(--violet-border);
+}
+
+.pill-danger {
+  color: var(--kind-death-ink);
+}
+
+.pill-danger-solid,
+.pill-danger-solid:hover:not(:disabled) {
+  background: var(--kind-death);
+  border-color: var(--kind-death);
+  color: var(--surface);
+}
+
+.topic-form {
+  display: grid;
+  gap: 14px;
+}
+
+.form-actions,
+.item-actions,
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.confirm > span:first-child {
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.form-error {
+  margin: 0;
+  color: var(--kind-death-ink);
+  font-weight: 600;
+}
+
+.notice {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-small);
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+  font-weight: 600;
+}
+
+.manage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.manage-grid > .card {
+  display: grid;
+  gap: 16px;
+}
+
+.manage-grid > .card > .pill {
+  justify-self: start;
+}
+
+.user-topic-list,
+.suggestions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.user-topic-item {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--violet-border);
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--violet-bg) 35%, var(--surface));
+}
+
+.user-topic-item p,
+.suggestion p {
+  margin: 0;
+}
+
+.user-topic-item .chips,
+.suggestion .chips {
+  margin: 0;
+}
+
+.user-topic-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.user-topic-name {
+  font-size: 1.08rem;
+  font-weight: 650;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.suggestion {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+
+.suggestion:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.suggestion > div {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.suggestion-title {
+  font-weight: 650;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.page-count:has(.pill) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.topic-card-user {
+  border-color: var(--violet-border);
+  background: color-mix(in srgb, var(--violet-bg) 30%, var(--surface));
+}
+
+.topic-card-user:hover {
+  border-color: var(--violet-ink);
+}
+
+.topic-chips {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.topic-chips .note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.strip-tag {
+  font-size: 0.7rem;
+  font-weight: 650;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--violet-bg);
+  color: var(--violet-ink);
+}
+
+.counters .counter-user strong {
+  color: var(--violet-ink);
+}
+
+.frequency-user .bar-fill {
+  background: var(--violet-ink);
+}
+
+.results + .results {
+  margin-top: 32px;
+}
+
+.field-group {
+  display: grid;
+  gap: 4px;
+}
+
+.frequency-list + .frequency-list {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 960px) {
+  .manage-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .suggestion {
+    flex-direction: column;
+  }
+}
 
 @media (max-width: 1100px) {
   .grid-articles {

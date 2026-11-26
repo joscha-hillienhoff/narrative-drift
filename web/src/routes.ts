@@ -45,6 +45,9 @@ export const href = {
     }),
   article: (name: string, articleId: number) => `${run(name)}/articles/${articleId}`,
   analyst: (name: string) => `${run(name)}/analyst`,
+  userTopics: (name: string) => `${run(name)}/user-topics`,
+  userTopic: (name: string, userTopicId: number) => `${run(name)}/user-topics/${userTopicId}`,
+  userShift: (name: string, shiftId: number) => `${run(name)}/shifts/user/${shiftId}`,
 };
 
 /** Paths of the API's endpoints for a run. */

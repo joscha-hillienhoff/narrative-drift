@@ -3,8 +3,9 @@
 The corpus (`demo/corpus.parquet`) holds invented articles with injected shifts and their
 embeddings, computed once with the model named in the file's metadata, so no model is loaded
 and nothing is downloaded. Labels and interpretations come from the replies recorded for this
-corpus in `demo/llm-replay` through the `replay` provider, at no cost. Every step processes only
-what is missing, so the demo can be re-run on the same database.
+corpus in `demo/llm-replay` through the `replay` provider, at no cost. The example user topics
+in `demo/user_topics.yaml` are added when missing and matched against the run. Every step
+processes only what is missing, so the demo can be re-run on the same database.
 """
 
 import logging
@@ -14,6 +15,7 @@ from pathlib import Path
 import numpy as np
 import pyarrow.parquet as pq
 import sqlalchemy as sa
+import yaml
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import insert
 
@@ -27,12 +29,16 @@ from narrative_drift.signals.run import run_signals
 from narrative_drift.topics.model import TopicModelConfig
 from narrative_drift.topics.periods import Period
 from narrative_drift.topics.run import run_topics
+from narrative_drift.user_topics import store as user_topic_store
+from narrative_drift.user_topics.matching import normalize_keywords
+from narrative_drift.user_topics.run import UserTopicConfig, run_user_topics
 
 logger = logging.getLogger(__name__)
 
 FIXTURE_DIR = Path("demo")
 CORPUS_FILE = "corpus.parquet"
 REPLAY_DIR = "llm-replay"
+USER_TOPICS_FILE = "user_topics.yaml"
 REPLAY_MODEL = "demo-fixture"
 """Model name of the recorded replies: they were written once for this corpus, not by a model
 the demo runs."""
@@ -102,6 +108,22 @@ def load_corpus(engine: sa.Engine, corpus: Corpus) -> int:
     return report.inserted
 
 
+def add_user_topics(engine: sa.Engine, path: Path) -> int:
+    """Add the example user topics of `path` whose name is not taken yet; returns how many."""
+    entries = yaml.safe_load(path.read_text())["user_topics"]
+    added = 0
+    with engine.begin() as conn:
+        names = {topic.name for topic in user_topic_store.list_topics(conn)}
+        for entry in entries:
+            if entry["name"] in names:
+                continue
+            user_topic_store.create_topic(
+                conn, entry["name"], entry["description"], normalize_keywords(entry["keywords"])
+            )
+            added += 1
+    return added
+
+
 def run_demo(engine: sa.Engine, fixture_dir: Path = FIXTURE_DIR) -> None:
     """Load the corpus and run keywords, topics, signals, labels and interpretations on it."""
     corpus = read_corpus(fixture_dir / CORPUS_FILE)
@@ -115,6 +137,16 @@ def run_demo(engine: sa.Engine, fixture_dir: Path = FIXTURE_DIR) -> None:
     logger.info("topics: %d periods processed", topics.periods)
     signals = run_signals(engine, RUN_NAME, SignalConfig())
     logger.info("signals: %s", ", ".join(f"{signals.signals[t]} {t}" for t in SIGNAL_TYPES))
+
+    added = add_user_topics(engine, fixture_dir / USER_TOPICS_FILE)
+    user_topics = run_user_topics(engine, RUN_NAME, UserTopicConfig(), SignalConfig())
+    logger.info(
+        "user topics: %d added, %d computed, %d matched articles, %d shifts",
+        added,
+        user_topics.topics,
+        user_topics.matched,
+        user_topics.signals.total(),
+    )
 
     provider = ReplayProvider(REPLAY_MODEL, fixture_dir / REPLAY_DIR)
     labels = run_labels(engine, RUN_NAME, provider)

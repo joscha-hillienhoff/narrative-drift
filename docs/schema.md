@@ -4,8 +4,8 @@ PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension. 
 managed by Alembic migrations in `src/narrative_drift/migrations/versions/`; the baseline is
 revision `0001`, `0002` adds source metadata to `articles`, `0003` adds keyword text, topic
 status and macro cluster, and topic assignments, `0004` adds shift-signal episodes with their
-attributed articles and keywords, and `0005` adds topic labels, shift interpretations and the
-ledger's latency and cache hits. Apply them with `narrative-drift db upgrade`.
+attributed articles and keywords, `0005` adds topic labels, shift interpretations and the
+ledger's latency and cache hits, and `0006` adds user topics with their results. Apply them with `narrative-drift db upgrade`.
 
 | table | one row per | written by |
 |---|---|---|
@@ -22,6 +22,13 @@ ledger's latency and cache hits. Apply them with `narrative-drift db upgrade`.
 | `topic_labels` | label of a topic, from the checkpoint it was generated at | topic labelling |
 | `shift_interpretations` | interpreted shift signal | shift interpretation |
 | `shift_interpretation_articles` | summary of an attributed article in an interpretation | shift interpretation |
+| `user_topics` | topic defined by a user | API |
+| `user_topic_runs` | user topic computed in a run | user topics |
+| `user_topic_articles` | article matched to a user topic, in its checkpoint | user topics |
+| `user_topic_states` | user topic in a checkpoint, from its first match on | user topics |
+| `user_topic_signals` | detected shift of a user topic | user topics |
+| `user_topic_signal_articles` | article attributed to a user topic's signal | user topics |
+| `user_topic_signal_keywords` | keyword change attributed to a user topic's signal | user topics |
 
 ## `articles`
 
@@ -165,3 +172,39 @@ row. Rows are deleted with their signal.
 Primary key `(signal_id, article_id)`: the model's short `summary` of an attributed article,
 for interpretations whose prompt showed articles. Rows are deleted with their interpretation or
 article.
+
+## `user_topics`
+
+A topic defined by a user: a unique `name`, a `description` (empty by default) and at least one
+entry in `keywords`, words or phrases matched as whole words, ignoring case. It belongs to no
+run; `updated_at` changes with every edit. Deleting a user topic deletes all its results below.
+
+## `user_topic_runs`
+
+Primary key `(user_topic_id, run_name)`: a user topic's results in a run exist once this row
+does. `keyword_articles` counts the run's articles containing a keyword and `matched_articles`
+those that match; `threshold` is the cosine distance to the seed (the keyword articles' mean
+embedding) up to which other articles match, null when there are too few keyword articles for a
+seed. `params` holds the matching and detection parameters as JSON. A recomputation replaces the
+row and every result of the topic in the run.
+
+## `user_topic_articles`
+
+Primary key `(user_topic_id, checkpoint_id, article_id)`: an article matched to a user topic, in
+the checkpoint of its period. `distance` is its cosine distance to the seed and `keyword_hit`
+whether it contains a keyword. Rows are deleted with their topic, checkpoint or article.
+
+## `user_topic_states`
+
+Primary key `(user_topic_id, checkpoint_id)`: one row per checkpoint from the topic's first match
+on, including periods without matches. `article_count` counts the period's matched articles and
+`window_articles` those of the trailing window of `window_periods` periods; `mean_distance` is
+their mean distance to the seed, null while the window is empty, and `keywords` their c-TF-IDF
+keywords as JSON (`term`, `weight`), carried forward while the window is empty.
+
+## `user_topic_signals`, `user_topic_signal_articles`, `user_topic_signal_keywords`
+
+The shifts of user topics, shaped like `shift_signals`, `shift_signal_articles` and
+`shift_signal_keywords` with `user_topic_id` in place of `topic_id`. Only `volume` and `drift`
+occur, unique on `(user_topic_id, checkpoint_id, signal_type)`; their candidates are the topic's
+matched articles, and `distance` is measured to the user topic's centroid in the run's PCA space.

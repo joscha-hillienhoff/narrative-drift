@@ -15,6 +15,9 @@ const timelineRoutes = {
   "/runs/default/summary?since=2024-01-27&until=2024-01-27": fixtures.daySummary,
   "/shifts?run=default&since=2024-01-01&until=2024-01-28&order=desc&limit=200&offset=0":
     fixtures.page(fixtures.shifts),
+  "/user-topics?limit=200": fixtures.page([]),
+  "/user-topic-shifts?run=default&since=2024-01-01&until=2024-01-28&order=desc&limit=200&offset=0":
+    fixtures.page([]),
 };
 
 /** Wait until the API was asked for `path`, in any parameter order. */
@@ -34,6 +37,7 @@ describe("navigation", () => {
       "Timeline",
       "Shifts",
       "Topics",
+      "Your topics",
       "Articles",
       "Analyst",
     ]);
@@ -110,6 +114,8 @@ describe("timeline", () => {
     const { requests } = mockApi({
       ...timelineRoutes,
       "/shifts?run=default&since=2024-01-22&until=2024-01-28&order=desc&limit=200&offset=0":
+        fixtures.page([]),
+      "/user-topic-shifts?run=default&since=2024-01-22&until=2024-01-28&order=desc&limit=200&offset=0":
         fixtures.page([]),
     });
     renderAt("/runs/default/timeline");
@@ -294,12 +300,16 @@ describe("shift analytics", () => {
 
 describe("topic list", () => {
   const list = "/runs/default/topic-index?keywords=8&limit=20&offset=0";
+  const routes = {
+    ...base,
+    "/user-topics?run=default&keywords=8&limit=200": fixtures.page([]),
+  };
 
   it("shows topics as cards with status, keywords and figures", async () => {
-    mockApi({ ...base, [list]: fixtures.page(fixtures.topicIndex) });
+    mockApi({ ...routes, [list]: fixtures.page(fixtures.topicIndex) });
     renderAt("/runs/default/topics");
 
-    expect(await screen.findByText("2 topics")).toBeInTheDocument();
+    expect(await screen.findByText("2 detected topics")).toBeInTheDocument();
     const labelled = screen.getByRole("link", { name: /Solar panel recycling/ });
     expect(labelled).toHaveAttribute("href", "/runs/default/topics/3");
     expect(labelled).toHaveTextContent("Active");
@@ -311,7 +321,7 @@ describe("topic list", () => {
 
   it("filters by status and explains an empty result", async () => {
     const { requests } = mockApi({
-      ...base,
+      ...routes,
       [list]: fixtures.page(fixtures.topicIndex),
       "/runs/default/topic-index?status=retired&keywords=8&limit=20&offset=0": fixtures.page([]),
     });
@@ -322,9 +332,9 @@ describe("topic list", () => {
       requests,
       "/runs/default/topic-index?status=retired&keywords=8&limit=20&offset=0",
     );
-    expect(await screen.findByText("No topics found")).toBeInTheDocument();
+    expect(await screen.findByText("No detected topics found")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Reset filters" }));
-    expect(await screen.findByText("2 topics")).toBeInTheDocument();
+    expect(await screen.findByText("2 detected topics")).toBeInTheDocument();
   });
 });
 

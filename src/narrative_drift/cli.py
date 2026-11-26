@@ -25,6 +25,14 @@ from narrative_drift.topics import quality
 from narrative_drift.topics.model import TopicModelConfig
 from narrative_drift.topics.periods import Period
 from narrative_drift.topics.run import TopicRunError, run_topics
+from narrative_drift.user_topics import store as user_topic_store
+from narrative_drift.user_topics.run import SIGNAL_TYPES as USER_SIGNAL_TYPES
+from narrative_drift.user_topics.run import (
+    UserTopicConfig,
+    UserTopicRunError,
+    run_user_topics,
+)
+from narrative_drift.user_topics.run import format_table as format_user_topics
 
 logger = logging.getLogger(__name__)
 
@@ -177,6 +185,23 @@ def build_parser() -> argparse.ArgumentParser:
         choices=SIGNAL_TYPES,
         help="only signals of this type; repeat for several",
     )
+
+    user_topics_parser = commands.add_parser(
+        "user-topics", help="compute and list the results of user-defined topics"
+    )
+    user_topic_commands = user_topics_parser.add_subparsers(
+        dest="user_topics_command", required=True, metavar="COMMAND"
+    )
+    user_topics_run = user_topic_commands.add_parser(
+        "run", help="recompute every user topic's matches, states and shifts in a run"
+    )
+    user_topics_list = user_topic_commands.add_parser(
+        "list", help="print the user topics with their results in a run"
+    )
+    for user_topics_command in (user_topics_run, user_topics_list):
+        user_topics_command.add_argument(
+            "--run", default="default", metavar="NAME", help="topic run name (default: %(default)s)"
+        )
 
     label_parser = commands.add_parser(
         "label", help="generate missing topic labels of a run with an LLM"
@@ -441,6 +466,33 @@ def _signals(parser: argparse.ArgumentParser, args: argparse.Namespace, settings
         engine.dispose()
 
 
+def _user_topics(
+    parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Settings
+) -> None:
+    engine = sa.create_engine(settings.database_url)
+    try:
+        if args.user_topics_command == "run":
+            report = run_user_topics(engine, args.run, UserTopicConfig(), SignalConfig())
+            counts = ", ".join(f"{report.signals[t]} {t}" for t in USER_SIGNAL_TYPES)
+            logger.info(
+                "computed %d user topics: %d matched articles, %s",
+                report.topics,
+                report.matched,
+                counts,
+            )
+        else:
+            with engine.connect() as conn:
+                if not signal_store.run_checkpoints(conn, args.run):
+                    parser.exit(1, f"narrative-drift: run {args.run!r} has no checkpoints\n")
+                topics = user_topic_store.list_topics(conn)
+                results = user_topic_store.run_results(conn, args.run)
+            print(format_user_topics(topics, results))
+    except UserTopicRunError as error:
+        parser.exit(1, f"narrative-drift: {error}\n")
+    finally:
+        engine.dispose()
+
+
 def _eval(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Settings) -> None:
     # Imported here: matplotlib is only needed for the report.
     from narrative_drift.evaluation import labels
@@ -585,6 +637,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         _topics(parser, args, settings)
     elif args.command == "signals":
         _signals(parser, args, settings)
+    elif args.command == "user-topics":
+        _user_topics(parser, args, settings)
     elif args.command in ("label", "interpret", "llm"):
         _llm(parser, args, settings)
     elif args.command == "eval":

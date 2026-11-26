@@ -206,6 +206,98 @@ export interface PeriodSummary {
   articles: number;
   outliers: number;
   topics: { topic_id: number; label: string | null; article_count: number }[];
+  user_topics: { user_topic_id: number; name: string; article_count: number }[];
+}
+
+/** A topic defined by a user: a name and keywords, independent of any run. */
+export interface UserTopic {
+  id: number;
+  name: string;
+  description: string;
+  keywords: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+/** What creating or replacing a user topic sends. */
+export interface UserTopicInput {
+  name: string;
+  description: string;
+  keywords: string[];
+}
+
+export interface UserTopicResult {
+  run: string;
+  keyword_articles: number;
+  matched_articles: number;
+  threshold: number | null;
+  shifts: number;
+  first_period_start: string | null;
+  last_period_start: string | null;
+  keywords: Keyword[];
+  computed_at: string;
+}
+
+export interface UserTopicEntry extends UserTopic {
+  /** Null without a run, or before the topic was computed in it. */
+  result: UserTopicResult | null;
+}
+
+export interface UserTopicPoint {
+  checkpoint_id: number;
+  period_start: string;
+  period_end: string;
+  article_count: number;
+  window_articles: number;
+  mean_distance: number | null;
+  keywords: Keyword[];
+}
+
+export interface UserTopicDetail {
+  topic: UserTopic;
+  result: UserTopicResult | null;
+  history: UserTopicPoint[];
+}
+
+export interface UserTopicArticle {
+  id: number;
+  source: string;
+  url: string;
+  title: string;
+  published_at: string;
+  excerpt: string | null;
+  checkpoint_id: number;
+  distance: number;
+  keyword_hit: boolean;
+}
+
+export type UserSignalType = Extract<SignalType, "volume" | "drift">;
+
+export interface UserShiftSummary {
+  id: number;
+  run: string;
+  user_topic_id: number;
+  user_topic_name: string;
+  signal_type: UserSignalType;
+  score: number;
+  checkpoint_id: number;
+  period_start: string;
+  last_period_start: string;
+}
+
+export interface UserShiftDetail extends UserShiftSummary {
+  reference_checkpoint_id: number | null;
+  reference_period_start: string | null;
+  details: Record<string, unknown>;
+  keywords: ShiftKeyword[];
+  articles: ShiftArticle[];
+}
+
+/** A shift of a detected topic or of a user topic, as lists show them side by side. */
+export type AnyShift = ShiftSummary | UserShiftSummary;
+
+export function isUserShift(shift: AnyShift): shift is UserShiftSummary {
+  return "user_topic_id" in shift;
 }
 
 export type SignalCounts = Record<SignalType, number>;
@@ -312,16 +404,33 @@ function errorMessage(body: unknown, status: number): string {
   return `request failed with status ${status}`;
 }
 
-/** GET a JSON document from the API, which is served on the same origin as the UI. */
-export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+async function request<T>(path: string, init: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, { signal, headers: { Accept: "application/json" } });
+    response = await fetch(path, init);
   } catch (error) {
-    if (signal?.aborted) throw error;
+    if (init.signal?.aborted) throw error;
     throw new ApiError(null, "The API could not be reached.");
   }
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new ApiError(response.status, errorMessage(body, response.status));
   return body as T;
+}
+
+/** GET a JSON document from the API, which is served on the same origin as the UI. */
+export function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return request<T>(path, { signal, headers: { Accept: "application/json" } });
+}
+
+/** POST, PUT or DELETE `body` as JSON; resolves to the response's JSON, or null without one. */
+export function sendJson<T>(
+  method: "POST" | "PUT" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  return request<T>(path, {
+    method,
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
 }
