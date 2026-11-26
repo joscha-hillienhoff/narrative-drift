@@ -339,6 +339,40 @@ def run_results(conn: sa.Connection, run_name: str) -> dict[int, RunResult]:
     }
 
 
+def stale_topics(conn: sa.Connection, run_name: str, params: dict[str, Any]) -> list[int]:
+    """User topics whose results in a run are missing, older than the run's latest checkpoint or
+    than their own definition, or computed with other parameters."""
+    r = user_topic_runs.c
+    latest = (
+        sa.select(sa.func.max(checkpoints.c.created_at))
+        .where(checkpoints.c.run_name == run_name)
+        .scalar_subquery()
+    )
+    rows = conn.execute(
+        sa.select(
+            user_topics.c.id,
+            user_topics.c.updated_at,
+            r.computed_at,
+            r.params,
+            latest.label("latest"),
+        )
+        .select_from(
+            user_topics.outerjoin(
+                user_topic_runs,
+                sa.and_(r.user_topic_id == user_topics.c.id, r.run_name == run_name),
+            )
+        )
+        .order_by(user_topics.c.id)
+    ).all()
+    return [
+        row.id
+        for row in rows
+        if row.computed_at is None
+        or row.computed_at < max(row.latest, row.updated_at)
+        or row.params != params
+    ]
+
+
 def lock_topic(conn: sa.Connection, topic_id: int, updated_at: datetime) -> bool:
     """Lock a user topic's row for writing its results; False when it was deleted or changed
     since `updated_at`, so that results of an older definition are never written."""

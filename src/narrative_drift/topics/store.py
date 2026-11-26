@@ -35,6 +35,7 @@ checkpoints = sa.table(
     sa.column("period_end", sa.DateTime(timezone=True)),
     sa.column("params", JSONB),
     sa.column("model_state", sa.LargeBinary),
+    sa.column("created_at", sa.DateTime(timezone=True)),
 )
 topic_states = sa.table(
     "topic_states",
@@ -68,9 +69,16 @@ def serialize(state: TopicModelState) -> bytes:
     return pickle.dumps(state, protocol=pickle.HIGHEST_PROTOCOL)
 
 
+class StateError(Exception):
+    """A checkpoint's saved model state cannot be loaded."""
+
+
 def deserialize(blob: bytes) -> TopicModelState:
     # Checkpoints are written by this package into the user's own database.
-    return pickle.loads(blob)
+    try:
+        return pickle.loads(blob)
+    except Exception as error:  # unpickling a damaged or incompatible state can raise anything
+        raise StateError(f"{type(error).__name__}: {error}") from error
 
 
 def _in_range(start: date, end: date) -> sa.ColumnElement[bool]:
@@ -146,6 +154,18 @@ def latest_checkpoint(conn: sa.Connection, run_name: str) -> Checkpoint | None:
     )
     row = conn.execute(query).one_or_none()
     return None if row is None else _to_checkpoint(row)
+
+
+def latest_params(conn: sa.Connection, run_name: str) -> tuple[date, dict[str, Any]] | None:
+    """End (exclusive) and parameters of a run's latest checkpoint, without its model state."""
+    query = (
+        sa.select(checkpoints.c.period_end, checkpoints.c.params)
+        .where(checkpoints.c.run_name == run_name)
+        .order_by(checkpoints.c.period_end.desc())
+        .limit(1)
+    )
+    row = conn.execute(query).one_or_none()
+    return None if row is None else (row.period_end.date(), row.params)
 
 
 def iter_checkpoints(conn: sa.Connection, run_name: str) -> Iterator[Checkpoint]:

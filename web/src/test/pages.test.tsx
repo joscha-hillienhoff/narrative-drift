@@ -630,8 +630,12 @@ describe("analyst dashboard", () => {
     });
     renderAt("/runs/default/analyst");
 
-    const tiles = (await screen.findByText("Latest checkpoint")).closest("dl")!;
-    expect(within(tiles).getByText("22 Jan 2024")).toBeInTheDocument();
+    const processed = (await screen.findByText("Processed up to")).closest("div")!;
+    expect(processed).toHaveTextContent("28 Jan 2024");
+    expect(processed).toHaveTextContent(
+      "updated 29 Jan 2024, 06:15 UTC · period: week · test-encoder",
+    );
+    const tiles = processed.closest("dl")!;
     expect(within(tiles).getByText("6%")).toBeInTheDocument();
     expect(within(tiles).getByText("shifts in 4 periods")).toBeInTheDocument();
     expect(await within(tiles).findByText("5K tokens · $0.0021 in total")).toBeInTheDocument();

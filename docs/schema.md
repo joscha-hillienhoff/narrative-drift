@@ -66,8 +66,13 @@ Rows are deleted with their article.
 
 One row per processed period of a named run (`run_name`), unique on `(run_name, period_end)`.
 `params` holds the run configuration as JSON (period, embedding model, model parameters);
-`model_state` is the pickled streaming model as of the end of the period, so a run can resume
-from its last checkpoint. Periods without articles get no checkpoint.
+`model_state` is the pickled streaming model as of the end of the period (PCA projection,
+DenStream micro-clusters and radius, keyword state, topic IDs), so a run can resume from its
+last checkpoint: `topics run` and the daily `update` continue from the latest one, and `update`
+refuses a run whose `params` differ from the current settings. Periods without articles get no
+checkpoint. `created_at` is when the checkpoint was written; the latest one is the run's last
+update, shown by the API with the run's last processed day (the day before the latest
+`period_end`). User-topic results older than it are recomputed by `update`.
 
 ## `topic_states`
 

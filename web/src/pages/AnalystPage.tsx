@@ -6,7 +6,7 @@ import { Band, Card, Stat } from "../components/Bits";
 import { KindLegend, Legend, StackedBars, TrendChart } from "../components/Charts";
 import { RangeBar } from "../components/RangeBar";
 import { Async, Empty, ErrorState, Loading } from "../components/States";
-import { compact, count, date, day, percent, usd } from "../format";
+import { compact, count, date, dateTime, day, percent, usd } from "../format";
 import { useLayout } from "../layoutContext";
 import { HISTORY_PRESETS, type Range } from "../ranges";
 import { runApi } from "../routes";
@@ -95,7 +95,6 @@ function Dashboard({ run, diagnostics }: { run: string; diagnostics: RunDiagnost
     const d = day(p.period_start);
     return (range.since === null || d >= range.since) && (range.until === null || d <= range.until);
   });
-  const latest = all.at(-1)!;
   const latestInRange = points.at(-1);
   const shifts = points.reduce(
     (sum, p) => sum + SIGNAL_TYPES.reduce((s, type) => s + p.shifts[type], 0),
@@ -118,9 +117,13 @@ function Dashboard({ run, diagnostics }: { run: string; diagnostics: RunDiagnost
       </div>
       <dl className="grid-tiles">
         <Stat
-          label="Latest checkpoint"
-          value={date(latest.period_start, "medium")}
-          detail={[summary?.period && `period: ${summary.period}`, summary?.embedding_model]
+          label="Processed up to"
+          value={summary ? date(summary.last_day, "medium") : "-"}
+          detail={[
+            summary && `updated ${dateTime(summary.updated_at)}`,
+            summary?.period && `period: ${summary.period}`,
+            summary?.embedding_model,
+          ]
             .filter(Boolean)
             .join(" · ")}
         />

@@ -68,6 +68,19 @@ def test_demo_runs_offline_and_finds_the_injected_events(
     # Recomputing the user topics dropped their interpretations, requested again from replay.
     assert "user-topic interpretations: 16 stored, 0 failed" in caplog.text
 
+    # The daily update continues the demo run from its saved state; the corpus has no later days.
+    monkeypatch.setenv("NARRATIVE_DRIFT_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
+    monkeypatch.setenv("NARRATIVE_DRIFT_LLM_REPLAY_DIR", str(DEMO / "llm-replay"))
+    caplog.clear()
+    update = ["update", "--run", RUN_NAME, "--label", "--interpret", "--briefing"]
+    assert main([*update, "--provider", "replay", "--model", "demo-fixture"]) == 0
+    assert "topics: 0 new periods" in caplog.text
+    assert "user topics: 0 recomputed" in caplog.text
+    assert "label: 0 stored, 0 failed, 134 already present" in caplog.text
+    assert "interpret user topics: 0 stored, 0 failed, 16 already present" in caplog.text
+    assert "briefing: 0 stored, 0 failed, 0 already present" in caplog.text
+    assert f"run {RUN_NAME!r} is processed up to 2025-03-30" in caplog.text
+
     # The example user topics show the recall burst and the turn of coverage to lawsuits.
     assert ("Battery safety", "volume", date(2024, 9, 23)) in user_shifts
     assert ("Lumora Labs", "drift", date(2024, 10, 14)) in user_shifts

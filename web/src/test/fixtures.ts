@@ -43,6 +43,8 @@ export const runs: RunSummary[] = [
     checkpoints: 4,
     first_period_start: week(0),
     last_period_end: week(4),
+    last_day: "2024-01-28",
+    updated_at: "2024-01-29T06:15:00Z",
     signals: 2,
     interpreted_signals: 1,
   },

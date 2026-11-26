@@ -9,7 +9,9 @@ explanation, checks that the terms it cites really appear in the attributed arti
 daily briefing of each day's news, shifts and outliers, and records the token cost of every
 call. Users can also define topics of their own by a name and keywords; each run matches
 articles to them and flags their volume spikes and drift the same way, the LLM layer explains
-those shifts too, and the daily briefing covers them. It runs on a public TechCrunch dataset that each user
+those shifts too, and the daily briefing covers them. A run can be continued every day: `update`
+reads the new days' articles and continues the saved model state, with the same result as
+computing the whole range at once. It runs on a public TechCrunch dataset that each user
 downloads, and `make demo` runs the whole pipeline offline on a small synthetic corpus, with no
 download and no API key.
 
@@ -270,6 +272,7 @@ embedding. A run is named by `--run` (default `default`) and keeps its period, e
 parameters for life. Running it again resumes after its latest checkpoint, so
 `topics run --until 2024-06-30` followed by `topics run` gives the same topics as one run to the
 end. Articles added later to an already processed period are not picked up by that run.
+`update` continues a run this way with every step after it; see [Daily update](#daily-update).
 
 `topics quality --run NAME` prints, per checkpoint, the articles, the topics they were assigned
 to, the outlier share, the silhouette and Davies-Bouldin index of the assigned articles in the
@@ -405,6 +408,112 @@ same prompts can later be replayed at no cost. Recorded replies contain the prom
 article text, so the default directory `llm-replay/` is excluded from Git; keep recordings of
 copyrighted articles out of the repository.
 
+### Daily update
+
+`update --run NAME` continues an existing run from its saved state with the days added since.
+The run's latest checkpoint holds the whole topic model (the PCA projection, DenStream's
+micro-clusters and radius, the keyword state and the topic IDs), so the update loads it and
+processes each complete period after the run's end exactly as `topics run` would. It then
+detects the signals of the new checkpoints and recomputes the user topics whose results are
+older than the run, since a user topic's seed depends on every article of the run. Periods are
+processed up to the last day with prepared articles but not after yesterday (UTC), so a day
+still in progress is never processed with part of its articles; `--until` sets another last
+day. A weekly or monthly run moves on once its period is over.
+
+A run continued this way holds the same checkpoints, topics, assignments, signals and
+user-topic results as one computed over the whole range at once, provided its first part
+covered the warm-up. The tests check this on a synthetic stream, with equal model states and
+no float tolerance. An update without new days changes nothing. It refuses a run without
+checkpoints, a saved state that cannot be loaded, and a run whose stored parameters differ
+from the current settings (the embedding model in `NARRATIVE_DRIFT_EMBEDDING_MODEL`, the
+period or a topic-model default), and names each difference: such a run is continued with the
+settings it was started with, or replaced by a new run.
+
+`--label`, `--interpret` and `--briefing` then run the LLM steps with `--provider` and
+`--model`, as the commands of the same names do. Labels and interpretations are requested for
+what the run is still missing, which after an earlier update are the new topics and shifts;
+`--interpret` covers the shifts of user topics too, which a recomputed user topic needs again.
+Briefings are written for the days after the run's last briefing, or for the new days when the
+run has none, so days an interrupted update missed are caught up. `--limit N` caps each step
+at N requests.
+
+New articles come through the usual ingestion path: ingest, `keywords` and `embed`, then
+`update`. Ingesting an overlapping range again is safe, since articles already stored count
+as duplicates. Ingest a day only once it is complete: articles added to a period that has
+already been processed are not picked up. For the TechCrunch dataset, new days are a later
+date slice of it; articles published after the pinned revision need a newer
+`NARRATIVE_DRIFT_TECHCRUNCH_REVISION`.
+
+```sh
+# Once: a weekly run up to the end of 2025.
+uv run narrative-drift ingest techcrunch --since 2025-01-01 --until 2025-12-31
+uv run narrative-drift keywords
+uv run narrative-drift embed
+uv run narrative-drift topics run --period week
+uv run narrative-drift signals run
+
+# Later: the next slice, then continue the run with it.
+uv run narrative-drift ingest techcrunch --since 2026-01-01 --until 2026-02-15
+uv run narrative-drift keywords
+uv run narrative-drift embed
+uv run narrative-drift update --briefing --provider ollama --model llama3.2:3b --limit 7
+```
+
+For a daily update, a script such as this `daily-update.sh` ingests the past week (so a missed
+day is caught up) and continues the run; `set -e` stops it before the update if a step fails:
+
+```sh
+#!/bin/sh
+set -e
+since=$(date -u -d '7 days ago' +%F)   # GNU date; on macOS: date -u -v-7d +%F
+until=$(date -u -d yesterday +%F)      # on macOS: date -u -v-1d +%F
+uv run narrative-drift ingest techcrunch --since "$since" --until "$until"
+uv run narrative-drift keywords
+uv run narrative-drift embed
+uv run narrative-drift update --interpret --briefing --provider ollama --model llama3.2:3b --limit 20
+```
+
+Run it every morning from cron (`crontab -e`, in the server's time zone):
+
+```cron
+15 6 * * * cd /srv/narrative-drift && ./daily-update.sh >> daily-update.log 2>&1
+```
+
+or from a systemd timer, as a user service in `~/.config/systemd/user/` (`uv` has to be on the
+service's `PATH`):
+
+```ini
+# narrative-drift-update.service
+[Unit]
+Description=Continue the narrative-drift run with the new days
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/narrative-drift
+ExecStart=/srv/narrative-drift/daily-update.sh
+```
+
+```ini
+# narrative-drift-update.timer
+[Unit]
+Description=Daily narrative-drift update
+
+[Timer]
+OnCalendar=*-*-* 06:15:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now narrative-drift-update.timer
+```
+
+The Analyst dashboard and `GET /runs` show the last day a run has processed and when it was
+last updated.
+
 ## Configuration
 
 Settings are environment variables, read from `.env` too ([.env.example](.env.example) lists
@@ -414,10 +523,10 @@ them); the model parameters of a run are stored with its checkpoints.
 |---|---|---|
 | `NARRATIVE_DRIFT_DATABASE_URL` | (required) | every command; a SQLAlchemy URL with the `psycopg` driver |
 | `NARRATIVE_DRIFT_TECHCRUNCH_REVISION` | a pinned commit | `ingest techcrunch` |
-| `NARRATIVE_DRIFT_EMBEDDING_MODEL` | `BAAI/bge-m3` | `embed`, `topics run`; `BAAI/bge-small-en-v1.5` is the fast choice on a CPU |
+| `NARRATIVE_DRIFT_EMBEDDING_MODEL` | `BAAI/bge-m3` | `embed`, `topics run`, `update`; `BAAI/bge-small-en-v1.5` is the fast choice on a CPU |
 | `NARRATIVE_DRIFT_EMBEDDING_REVISION` | the pinned commit of a known model | `embed` |
 | `NARRATIVE_DRIFT_EMBEDDING_MAX_TOKENS` | `512` | `embed` |
-| `NARRATIVE_DRIFT_LLM_PROVIDER`, `NARRATIVE_DRIFT_LLM_MODEL` | `replay`, the provider's default | `label`, `interpret`, `briefing` |
+| `NARRATIVE_DRIFT_LLM_PROVIDER`, `NARRATIVE_DRIFT_LLM_MODEL` | `replay`, the provider's default | `label`, `interpret`, `briefing`, `update` |
 | `NARRATIVE_DRIFT_LLM_REPLAY_DIR` | `llm-replay` | the `replay` provider and `--record` |
 | `NARRATIVE_DRIFT_OLLAMA_URL` | `http://localhost:11434` | the `ollama` provider |
 | `OPENROUTER_API_KEY` | (unset) | the paid `openrouter` provider |
@@ -449,7 +558,7 @@ has no authentication; keep it on a trusted network.
 |---|---|
 | `GET /system` | version, row counts, the latest checkpoint and the LLM cost summary from the ledger |
 | `GET /system/llm-usage` | the ledger's calls, tokens and cost per day, provider, model and purpose |
-| `GET /runs`, `GET /runs/{run}` | topic runs with their period, checkpoints and signal counts |
+| `GET /runs`, `GET /runs/{run}` | topic runs with their period, checkpoints, last processed day, time of the last update and signal counts |
 | `GET /runs/{run}/topics` | topic states at a checkpoint (default the latest): label, description, article count, top keywords; `checkpoint_id`, `status`, `keywords`, `limit`, `offset` |
 | `GET /runs/{run}/topic-index` | every topic of the run, largest first, with its latest label and keywords, first and last period with articles, article and shift counts; `q`, `status`, `keywords`, `limit`, `offset` |
 | `GET /runs/{run}/topics/{topic_id}` | a topic's labels and its volume and keywords at every checkpoint |
@@ -516,8 +625,9 @@ badge wherever they appear next to detected topics:
   largest detected topics are offered as suggestions that prefill the form.
 - **Articles**: the run's articles, searchable and filtered by topic, date and outlier status. An
   article's page shows its text, the topic it was assigned to and the shifts it is attributed to.
-- **Analyst**: a dashboard of the run's health over a chosen range: outlier rate, keyword
-  stability, label coverage and shifts per period, and the LLM ledger by day, purpose and model.
+- **Analyst**: a dashboard of the run's health over a chosen range: the last day the run has
+  processed and when it was last updated, outlier rate, keyword stability, label coverage and
+  shifts per period, and the LLM ledger by day, purpose and model.
 
 `serve` also serves a production build of the UI at `/ui/` (and redirects `/` there) whenever
 `web/dist/index.html` exists; `NARRATIVE_DRIFT_UI_DIR` points it at another build. The UI calls

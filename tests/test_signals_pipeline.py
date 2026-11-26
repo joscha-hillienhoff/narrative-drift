@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
-from synthetic import FIRST_WEEK, SHIFT_WORDS, shift_stream
+from synthetic import FIRST_WEEK, SHIFT_WORDS, insert_shift_stream, shift_stream
 
 from narrative_drift import cli
 from narrative_drift.cli import main
@@ -36,44 +36,7 @@ def stream(
     engine: sa.Engine, test_database_url: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> sa.Engine:
     """The shift stream with keyword text and embeddings, and a weekly topic run `whole`."""
-    rows, vectors = [], []
-    for week, batch in enumerate(shift_stream(WEEKS, SHIFT_AT)):
-        for n, (article_id, text) in enumerate(
-            zip(batch.article_ids, batch.keyword_texts, strict=True)
-        ):
-            url = f"https://news.example/shift/{article_id}"
-            title = f"Invented shift story {article_id}"
-            # Spread over the week, so that the last week is complete too.
-            published_at = FIRST_WEEK + timedelta(weeks=week, minutes=250 * n)
-            rows.append(
-                {
-                    "source": "synthetic",
-                    "url": url,
-                    "title": title,
-                    "title_key": title.lower(),
-                    "published_at": published_at,
-                    "body": text,
-                    "clean_text": text,
-                    "keyword_text": text,
-                    "content_hash": url,
-                }
-            )
-        vectors.extend(batch.embeddings)
-    articles = sa.table("articles", *(sa.column(name) for name in rows[0]))
-    with engine.begin() as conn:
-        conn.execute(sa.insert(articles), rows)
-        # Publication times are distinct and ascending in the order of `vectors`.
-        ids = conn.execute(sa.text("SELECT id FROM articles ORDER BY published_at")).scalars()
-        conn.execute(
-            sa.text(
-                "INSERT INTO article_embeddings (article_id, model_name, embedding) "
-                "VALUES (:id, :model, CAST(:embedding AS vector))"
-            ),
-            [
-                {"id": i, "model": MODEL, "embedding": str(v.tolist())}
-                for i, v in zip(list(ids), vectors, strict=True)
-            ],
-        )
+    insert_shift_stream(engine, MODEL, shift_stream(WEEKS, SHIFT_AT))
     run_topics(engine, "whole", Period.WEEK, MODEL, MODEL_CONFIG)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("NARRATIVE_DRIFT_DATABASE_URL", test_database_url)
