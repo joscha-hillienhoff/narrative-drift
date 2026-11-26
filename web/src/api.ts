@@ -6,7 +6,13 @@ export type TopicStatus = "active" | "retired";
 export type KeywordChangeKind = "entered" | "left" | "rose" | "fell";
 export type Classification = "content_shift" | "narrative_shift" | "volume_change";
 
-export const SIGNAL_TYPES: SignalType[] = ["birth", "death", "volume", "drift"];
+/** In the order the UI lists them. */
+export const SIGNAL_TYPES: SignalType[] = ["drift", "volume", "birth", "death"];
+export const CLASSIFICATIONS: Classification[] = [
+  "content_shift",
+  "narrative_shift",
+  "volume_change",
+];
 
 export interface Page<T> {
   items: T[];
@@ -38,61 +44,6 @@ export interface RunSummary {
   interpreted_signals: number;
 }
 
-export interface Counts {
-  articles: number;
-  embeddings: number;
-  runs: number;
-  checkpoints: number;
-  topic_labels: number;
-  signals: number;
-  interpretations: number;
-  llm_calls: number;
-}
-
-export interface CostRow {
-  provider: string;
-  model: string;
-  purpose: string;
-  calls: number;
-  cache_hits: number;
-  input_tokens: number;
-  output_tokens: number;
-  cost_usd: number;
-  unpriced: number;
-  mean_latency_ms: number;
-}
-
-export interface CostSummary {
-  rows: CostRow[];
-  calls: number;
-  cache_hits: number;
-  input_tokens: number;
-  output_tokens: number;
-  cost_usd: number;
-  unpriced: number;
-}
-
-export interface System {
-  version: string;
-  counts: Counts;
-  latest_checkpoint: CheckpointRef | null;
-  costs: CostSummary;
-}
-
-export interface TopicSummary {
-  topic_id: number;
-  status: TopicStatus;
-  article_count: number;
-  macro_id: number | null;
-  label: string | null;
-  description: string | null;
-  keywords: Keyword[];
-}
-
-export interface TopicList extends Page<TopicSummary> {
-  checkpoint: CheckpointRef;
-}
-
 export interface TopicLabel {
   checkpoint_id: number;
   period_start: string;
@@ -120,37 +71,6 @@ export interface TopicDetail {
   history: TopicPoint[];
 }
 
-export interface ShiftMarker {
-  signal_id: number;
-  topic_id: number;
-  signal_type: SignalType;
-  score: number;
-  checkpoint_id: number;
-  last_checkpoint_id: number;
-}
-
-export interface TimelineTopic {
-  topic_id: number;
-  label: string | null;
-  article_count: number;
-}
-
-export interface TimelineCheckpoint {
-  checkpoint_id: number;
-  period_start: string;
-  period_end: string;
-  article_count: number;
-  outlier_count: number;
-  volumes: { topic_id: number; article_count: number }[];
-}
-
-export interface Timeline {
-  run: string;
-  checkpoints: TimelineCheckpoint[];
-  topics: TimelineTopic[];
-  shifts: ShiftMarker[];
-}
-
 export interface ShiftSummary {
   id: number;
   run: string;
@@ -164,6 +84,8 @@ export interface ShiftSummary {
   interpreted: boolean;
   classification: Classification | null;
   low_grounding: boolean | null;
+  /** The interpretation in one text: its summary, else its after or before summary. */
+  summary: string | null;
 }
 
 export interface ShiftKeyword {
@@ -178,9 +100,11 @@ export interface ShiftKeyword {
 export interface ShiftArticle {
   rank: number;
   article_id: number;
+  source: string;
   url: string;
   title: string;
   published_at: string;
+  categories: string[];
   distance: number;
   displacement: number | null;
   summary: string | null;
@@ -239,6 +163,120 @@ export interface Article {
   keywords: string[];
   clean_text: string | null;
   created_at: string;
+}
+
+export interface TopicIndexEntry {
+  topic_id: number;
+  label: string | null;
+  description: string | null;
+  status: TopicStatus;
+  first_period_start: string;
+  /** Start of the latest period in which the topic was assigned articles. */
+  last_period_start: string;
+  article_count: number;
+  shifts: number;
+  keywords: Keyword[];
+}
+
+export interface RunArticle {
+  id: number;
+  source: string;
+  url: string;
+  title: string;
+  published_at: string;
+  excerpt: string | null;
+  checkpoint_id: number;
+  /** Null for an outlier. */
+  topic_id: number | null;
+  topic_label: string | null;
+}
+
+export interface ArticleAssignment {
+  article_id: number;
+  checkpoint: CheckpointRef;
+  topic_id: number | null;
+  topic_label: string | null;
+  distance: number | null;
+}
+
+export interface PeriodSummary {
+  run: string;
+  first_published: string | null;
+  last_published: string | null;
+  articles: number;
+  outliers: number;
+  topics: { topic_id: number; label: string | null; article_count: number }[];
+}
+
+export type SignalCounts = Record<SignalType, number>;
+
+export interface CheckpointDiagnostics {
+  checkpoint_id: number;
+  period_start: string;
+  period_end: string;
+  articles: number;
+  outliers: number;
+  topics: number;
+  labelled_share: number | null;
+  keyword_stability: number | null;
+  shifts: SignalCounts;
+}
+
+export interface RunDiagnostics {
+  run: string;
+  checkpoints: CheckpointDiagnostics[];
+}
+
+export interface TopicCheckpointDiagnostics {
+  checkpoint_id: number;
+  period_start: string;
+  status: TopicStatus;
+  article_count: number;
+  mean_distance: number | null;
+  keyword_stability: number | null;
+  label_overlap: number | null;
+}
+
+export interface Relabel {
+  checkpoint_id: number;
+  period_start: string;
+  label: string;
+  previous_label: string | null;
+  previous_overlap: number | null;
+}
+
+export interface DriverArticle {
+  rank: number;
+  article_id: number;
+  title: string;
+  url: string;
+  published_at: string;
+  distance: number | null;
+}
+
+export interface TopicDiagnostics {
+  run: string;
+  topic_id: number;
+  label: string | null;
+  keyword_count: number;
+  relabel_overlap: number;
+  history: TopicCheckpointDiagnostics[];
+  relabels: Relabel[];
+  driver_checkpoint: CheckpointRef | null;
+  drivers: DriverArticle[];
+}
+
+export interface LLMUsageRow {
+  day: string;
+  provider: string;
+  model: string;
+  purpose: string;
+  calls: number;
+  cache_hits: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  unpriced: number;
 }
 
 export class ApiError extends Error {

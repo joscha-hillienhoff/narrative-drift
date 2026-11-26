@@ -1,6 +1,6 @@
 """Response models of the read API; they appear in the generated OpenAPI schema."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -176,6 +176,9 @@ class ShiftSummary(BaseModel):
     interpreted: bool
     classification: Classification | None
     low_grounding: bool | None
+    summary: str | None = Field(
+        description="The interpretation in one text: its summary, else its after or before summary."
+    )
 
 
 class ShiftKeyword(BaseModel):
@@ -190,9 +193,11 @@ class ShiftKeyword(BaseModel):
 class ShiftArticle(BaseModel):
     rank: int
     article_id: int
+    source: str
     url: str
     title: str
     published_at: datetime
+    categories: list[str]
     distance: float = Field(description="Distance to the topic's centroid at the onset.")
     displacement: float | None = Field(
         description="Distance along the centroid's movement (drift)."
@@ -253,3 +258,157 @@ class Article(BaseModel):
     keywords: list[str] = Field(description="Tags supplied by the source.")
     clean_text: str | None = Field(description="Null until the cleaning step ran.")
     created_at: datetime
+
+
+class TopicIndexEntry(BaseModel):
+    """A topic over the whole run."""
+
+    topic_id: int
+    label: str | None = Field(description="Latest label.")
+    description: str | None
+    status: TopicStatus = Field(description="Status at the topic's latest checkpoint.")
+    first_period_start: datetime = Field(description="Start of the topic's first period.")
+    last_period_start: datetime = Field(
+        description="Start of the latest period in which the topic was assigned articles."
+    )
+    article_count: int = Field(description="Articles assigned over all checkpoints.")
+    shifts: int
+    keywords: list[Keyword] = Field(description="Keywords at the topic's latest checkpoint.")
+
+
+class RunArticle(BaseModel):
+    """An article processed by a run, with the topic it was assigned to."""
+
+    id: int
+    source: str
+    url: str
+    title: str
+    published_at: datetime
+    excerpt: str | None = Field(description="The source's description, else the start of the text.")
+    checkpoint_id: int
+    topic_id: int | None = Field(description="Null for an outlier.")
+    topic_label: str | None = Field(description="Label in effect at the article's checkpoint.")
+
+
+class ArticleAssignment(BaseModel):
+    """Where a run placed an article: a topic of its period's checkpoint, or none."""
+
+    article_id: int
+    checkpoint: CheckpointRef
+    topic_id: int | None = Field(description="Null for an outlier.")
+    topic_label: str | None = Field(description="Label in effect at the checkpoint.")
+    distance: float | None = Field(description="Distance to the nearest topic centre.")
+
+
+class TopicCount(BaseModel):
+    topic_id: int
+    label: str | None = Field(description="Latest label in the run.")
+    article_count: int
+
+
+class PeriodSummary(BaseModel):
+    """Articles of a run published within a range of days."""
+
+    run: str
+    first_published: datetime | None = Field(description="Earliest article of the whole run.")
+    last_published: datetime | None = Field(description="Latest article of the whole run.")
+    articles: int
+    outliers: int
+    topics: list[TopicCount] = Field(
+        description="Topics with articles in the range, largest first."
+    )
+
+
+class SignalCounts(BaseModel):
+    birth: int = 0
+    death: int = 0
+    volume: int = 0
+    drift: int = 0
+
+
+class CheckpointDiagnostics(BaseModel):
+    checkpoint_id: int
+    period_start: datetime
+    period_end: datetime
+    articles: int
+    outliers: int
+    topics: int = Field(description="Active topics at the checkpoint.")
+    labelled_share: float | None = Field(
+        description="Share of active topics with a label in effect; null without active topics."
+    )
+    keyword_stability: float | None = Field(
+        description=(
+            "Mean Jaccard overlap of each topic's top keywords with its previous checkpoint, over "
+            "the topics present in both; null at the first checkpoint."
+        )
+    )
+    shifts: SignalCounts = Field(description="Signals with their onset at this checkpoint.")
+
+
+class RunDiagnostics(BaseModel):
+    run: str
+    checkpoints: list[CheckpointDiagnostics]
+
+
+class TopicCheckpointDiagnostics(BaseModel):
+    checkpoint_id: int
+    period_start: datetime
+    status: TopicStatus
+    article_count: int
+    mean_distance: float | None = Field(
+        description="Mean distance of the period's articles to the topic centre."
+    )
+    keyword_stability: float | None = Field(
+        description="Jaccard overlap of the top keywords with the previous checkpoint."
+    )
+    label_overlap: float | None = Field(
+        description="Jaccard overlap of the top keywords with those of the label in effect."
+    )
+
+
+class Relabel(BaseModel):
+    checkpoint_id: int
+    period_start: datetime
+    label: str
+    previous_label: str | None
+    previous_overlap: float | None = Field(
+        description="Overlap of the keywords with the previous label's when this label was made."
+    )
+
+
+class DriverArticle(BaseModel):
+    rank: int
+    article_id: int
+    title: str
+    url: str
+    published_at: datetime
+    distance: float | None
+
+
+class TopicDiagnostics(BaseModel):
+    run: str
+    topic_id: int
+    label: str | None
+    keyword_count: int = Field(description="Top keywords compared by the overlaps.")
+    relabel_overlap: float = Field(description="Overlap below which a topic is labelled again.")
+    history: list[TopicCheckpointDiagnostics]
+    relabels: list[Relabel]
+    driver_checkpoint: CheckpointRef | None = Field(
+        description="Latest checkpoint in which the topic was assigned articles."
+    )
+    drivers: list[DriverArticle] = Field(
+        description="Articles of that checkpoint nearest the topic centre."
+    )
+
+
+class LLMUsageRow(BaseModel):
+    day: date
+    provider: str
+    model: str
+    purpose: str
+    calls: int
+    cache_hits: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float = Field(description="Sum over the calls whose cost is known.")
+    unpriced: int

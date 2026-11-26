@@ -412,6 +412,7 @@ def timeline(
 _onset = checkpoints.alias("onset")
 _last = checkpoints.alias("last")
 _reference = checkpoints.alias("reference")
+_labelled_at = checkpoints.alias("labelled_at")
 
 _SHIFT_COLUMNS = (
     signals.c.id,
@@ -426,6 +427,11 @@ _SHIFT_COLUMNS = (
     interpretations.c.signal_id.label("interpreted"),
     interpretations.c.classification,
     interpretations.c.low_grounding,
+    sa.func.coalesce(
+        interpretations.c.summary,
+        interpretations.c.after_summary,
+        interpretations.c.before_summary,
+    ).label("summary"),
 )
 
 
@@ -451,7 +457,34 @@ def _shift_summary(row: sa.Row, label: _Label | None) -> dict[str, Any]:
         "interpreted": row.interpreted is not None,
         "classification": row.classification,
         "low_grounding": row.low_grounding,
+        "summary": row.summary,
     }
+
+
+def _like(text: str) -> str:
+    """An ILIKE pattern matching `text` anywhere, with its wildcards escaped."""
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _shift_matches(text: str) -> sa.ColumnElement[bool]:
+    """The signal's type, interpretation or any label of its topic in its run contains `text`."""
+    pattern = _like(text)
+    i = interpretations.c
+    labelled = sa.exists().where(
+        topic_labels.c.topic_id == signals.c.topic_id,
+        topic_labels.c.checkpoint_id == _labelled_at.c.id,
+        _labelled_at.c.run_name == _onset.c.run_name,
+        topic_labels.c.label.ilike(pattern, escape="\\"),
+    )
+    return sa.or_(
+        signals.c.signal_type.ilike(pattern, escape="\\"),
+        *(
+            column.ilike(pattern, escape="\\")
+            for column in (i.summary, i.before_summary, i.after_summary)
+        ),
+        labelled,
+    )
 
 
 def shifts(
@@ -464,8 +497,13 @@ def shifts(
     descending: bool,
     limit: int,
     offset: int,
+    *,
+    classifications: Sequence[str] = (),
+    article_id: int | None = None,
+    text: str | None = None,
 ) -> schemas.Page[schemas.ShiftSummary]:
-    """Signals by onset, optionally of one run, of some types, of one topic and onset range."""
+    """Signals by onset, optionally of one run, of some types, of one topic and onset range, of
+    some interpretation classes, attributed to one article, or matching a text."""
     where = []
     if run:
         where.append(_onset.c.run_name == run)
@@ -473,6 +511,17 @@ def shifts(
         where.append(signals.c.signal_type.in_(types))
     if topic_id is not None:
         where.append(signals.c.topic_id == topic_id)
+    if classifications:
+        where.append(interpretations.c.classification.in_(classifications))
+    if article_id is not None:
+        where.append(
+            sa.exists().where(
+                signal_articles.c.signal_id == signals.c.id,
+                signal_articles.c.article_id == article_id,
+            )
+        )
+    if text:
+        where.append(_shift_matches(text))
     if since:
         where.append(_onset.c.period_start >= to_datetime(since))
     if until:
@@ -545,9 +594,11 @@ def shift(conn: sa.Connection, signal_id: int) -> schemas.ShiftDetail | None:
         sa.select(
             a.rank,
             a.article_id,
+            articles.c.source,
             articles.c.url,
             articles.c.title,
             articles.c.published_at,
+            articles.c.categories,
             a.distance,
             a.displacement,
             interpretation_articles.c.summary,
@@ -614,9 +665,11 @@ def shift(conn: sa.Connection, signal_id: int) -> schemas.ShiftDetail | None:
             schemas.ShiftArticle(
                 rank=article.rank,
                 article_id=article.article_id,
+                source=article.source,
                 url=article.url,
                 title=article.title,
                 published_at=article.published_at,
+                categories=article.categories,
                 distance=article.distance,
                 displacement=article.displacement,
                 summary=article.summary,
@@ -646,3 +699,247 @@ def article(
     if row is None:
         return None
     return schemas.Article(**{name: getattr(row, name) for name in schemas.Article.model_fields})
+
+
+# --- views over a whole run ------------------------------------------------------------------
+
+
+def _latest_label(labels: list[_Label] | None) -> _Label | None:
+    return labels[-1] if labels else None
+
+
+def _published_in(
+    column: sa.ColumnElement[datetime], since: date | None, until: date | None
+) -> list[sa.ColumnElement[bool]]:
+    where = []
+    if since:
+        where.append(column >= to_datetime(since))
+    if until:
+        where.append(column < to_datetime(until + timedelta(days=1)))
+    return where
+
+
+def topic_index(
+    conn: sa.Connection,
+    run: str,
+    text: str | None,
+    status: schemas.TopicStatus | None,
+    keyword_limit: int,
+    limit: int,
+    offset: int,
+) -> schemas.Page[schemas.TopicIndexEntry]:
+    """Every topic of a run, largest first, optionally matching a text or with a status."""
+    c, cp = topic_states.c, checkpoints.c
+    in_run = sa.join(topic_states, checkpoints, cp.id == c.checkpoint_id)
+    totals = conn.execute(
+        sa.select(
+            c.topic_id,
+            sa.func.min(cp.period_start).label("first"),
+            sa.func.max(cp.period_start).filter(c.article_count > 0).label("last"),
+            sa.func.sum(c.article_count).label("articles"),
+        )
+        .select_from(in_run)
+        .where(cp.run_name == run)
+        .group_by(c.topic_id)
+    ).all()
+    latest = {
+        row.topic_id: row
+        for row in conn.execute(
+            sa.select(c.topic_id, c.status, c.keywords)
+            .select_from(in_run)
+            .where(cp.run_name == run)
+            .ext(distinct_on(c.topic_id))
+            .order_by(c.topic_id, cp.period_end.desc())
+        )
+    }
+    shift_counts: dict[int, int] = {
+        row.topic_id: row.shifts
+        for row in conn.execute(
+            sa.select(signals.c.topic_id, sa.func.count().label("shifts"))
+            .join(checkpoints, cp.id == signals.c.checkpoint_id)
+            .where(cp.run_name == run)
+            .group_by(signals.c.topic_id)
+        )
+    }
+    labels = _labels(conn, run, [row.topic_id for row in totals])
+    needle = text.casefold() if text else None
+    entries = []
+    for row in totals:
+        state = latest[row.topic_id]
+        label = _latest_label(labels.get(row.topic_id))
+        if status and state.status != status:
+            continue
+        if needle is not None:
+            haystack = [
+                f"topic {row.topic_id}",
+                *(k["term"].replace("_", " ") for k in state.keywords),
+            ]
+            if label:
+                haystack += [label.label, label.description]
+            if not any(needle in value.casefold() for value in haystack):
+                continue
+        entries.append(
+            schemas.TopicIndexEntry(
+                topic_id=row.topic_id,
+                label=label.label if label else None,
+                description=label.description if label else None,
+                status=state.status,
+                first_period_start=row.first,
+                last_period_start=row.last or row.first,
+                article_count=row.articles,
+                shifts=shift_counts.get(row.topic_id, 0),
+                keywords=_keywords(state.keywords, keyword_limit),
+            )
+        )
+    entries.sort(key=lambda entry: (-entry.article_count, entry.topic_id))
+    return schemas.Page(
+        items=entries[offset : offset + limit], total=len(entries), limit=limit, offset=offset
+    )
+
+
+def run_articles(
+    conn: sa.Connection,
+    run: str,
+    text: str | None,
+    topic_id: int | None,
+    outliers: bool,
+    since: date | None,
+    until: date | None,
+    descending: bool,
+    limit: int,
+    offset: int,
+) -> schemas.Page[schemas.RunArticle]:
+    """The articles a run processed, by publication time, with their topic."""
+    a, s, cp = articles.c, assignments.c, checkpoints.c
+    source = assignments.join(checkpoints, cp.id == s.checkpoint_id).join(
+        articles, a.id == s.article_id
+    )
+    where = [cp.run_name == run, *_published_in(a.published_at, since, until)]
+    if text:
+        pattern = _like(text)
+        where.append(
+            sa.or_(
+                *(
+                    column.ilike(pattern, escape="\\")
+                    for column in (a.title, a.description, a.clean_text)
+                )
+            )
+        )
+    if topic_id is not None:
+        where.append(s.topic_id == topic_id)
+    if outliers:
+        where.append(s.topic_id.is_(None))
+    total = conn.execute(sa.select(sa.func.count()).select_from(source).where(*where)).scalar_one()
+    direction = sa.desc if descending else sa.asc
+    rows = conn.execute(
+        sa.select(
+            a.id,
+            a.source,
+            a.url,
+            a.title,
+            a.published_at,
+            sa.func.coalesce(a.description, sa.func.left(a.clean_text, 300)).label("excerpt"),
+            s.checkpoint_id,
+            s.topic_id,
+            cp.period_end,
+        )
+        .select_from(source)
+        .where(*where)
+        .order_by(direction(a.published_at), direction(a.id))
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    labels = _labels(conn, run, sorted({row.topic_id for row in rows if row.topic_id is not None}))
+    items = []
+    for row in rows:
+        label = (
+            None if row.topic_id is None else _label_at(labels.get(row.topic_id), row.period_end)
+        )
+        items.append(
+            schemas.RunArticle(
+                id=row.id,
+                source=row.source,
+                url=row.url,
+                title=row.title,
+                published_at=row.published_at,
+                excerpt=row.excerpt,
+                checkpoint_id=row.checkpoint_id,
+                topic_id=row.topic_id,
+                topic_label=label.label if label else None,
+            )
+        )
+    return schemas.Page(items=items, total=total, limit=limit, offset=offset)
+
+
+def article_assignment(
+    conn: sa.Connection, run: str, article_id: int
+) -> schemas.ArticleAssignment | None:
+    """The run's assignment of an article, or None if the run did not process it."""
+    s, cp = assignments.c, checkpoints.c
+    row = conn.execute(
+        sa.select(s.topic_id, s.distance, cp.id, cp.run_name, cp.period_start, cp.period_end)
+        .join(checkpoints, cp.id == s.checkpoint_id)
+        .where(cp.run_name == run, s.article_id == article_id)
+    ).one_or_none()
+    if row is None:
+        return None
+    label = None
+    if row.topic_id is not None:
+        label = _label_at(_labels(conn, run, [row.topic_id]).get(row.topic_id), row.period_end)
+    return schemas.ArticleAssignment(
+        article_id=article_id,
+        checkpoint=schemas.CheckpointRef(
+            id=row.id, run=row.run_name, period_start=row.period_start, period_end=row.period_end
+        ),
+        topic_id=row.topic_id,
+        topic_label=label.label if label else None,
+        distance=row.distance,
+    )
+
+
+def period_summary(
+    conn: sa.Connection, run: str, since: date | None, until: date | None
+) -> schemas.PeriodSummary:
+    """How many of a run's articles were published in a range, outliers and per topic."""
+    a, s, cp = articles.c, assignments.c, checkpoints.c
+    source = assignments.join(checkpoints, cp.id == s.checkpoint_id).join(
+        articles, a.id == s.article_id
+    )
+    in_run = cp.run_name == run
+    span = conn.execute(
+        sa.select(sa.func.min(a.published_at), sa.func.max(a.published_at))
+        .select_from(source)
+        .where(in_run)
+    ).one()
+    where = [in_run, *_published_in(a.published_at, since, until)]
+    counts = conn.execute(
+        sa.select(
+            sa.func.count().label("articles"),
+            sa.func.count().filter(s.topic_id.is_(None)).label("outliers"),
+        )
+        .select_from(source)
+        .where(*where)
+    ).one()
+    per_topic = conn.execute(
+        sa.select(s.topic_id, sa.func.count().label("articles"))
+        .select_from(source)
+        .where(*where, s.topic_id.is_not(None))
+        .group_by(s.topic_id)
+        .order_by(sa.func.count().desc(), s.topic_id)
+    ).all()
+    labels = _labels(conn, run, [row.topic_id for row in per_topic])
+    return schemas.PeriodSummary(
+        run=run,
+        first_published=span[0],
+        last_published=span[1],
+        articles=counts.articles,
+        outliers=counts.outliers,
+        topics=[
+            schemas.TopicCount(
+                topic_id=row.topic_id,
+                label=label.label if (label := _latest_label(labels.get(row.topic_id))) else None,
+                article_count=row.articles,
+            )
+            for row in per_topic
+        ],
+    )

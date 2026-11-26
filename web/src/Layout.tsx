@@ -1,16 +1,25 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useMatch, useNavigate } from "react-router";
 
 import type { RunSummary } from "./api";
 import type { LayoutContext } from "./layoutContext";
+import { href } from "./routes";
 import { useApi } from "./useApi";
 
-type Section = "topics" | "timeline" | "shifts" | "system" | null;
+const SECTIONS = [
+  { section: "timeline", label: "Timeline", to: href.timeline },
+  { section: "shifts", label: "Shifts", to: href.shifts },
+  { section: "topics", label: "Topics", to: href.topics },
+  { section: "articles", label: "Articles", to: (run: string) => href.articles(run) },
+  { section: "analyst", label: "Analyst", to: href.analyst },
+] as const;
 
-function sectionOf(pathname: string): Section {
-  const match = /^\/runs\/[^/]+\/(topics|timeline|shifts)/.exec(pathname);
-  if (match) return match[1] as Section;
-  return pathname.startsWith("/system") ? "system" : null;
+type Section = (typeof SECTIONS)[number]["section"];
+
+function sectionOf(pathname: string): Section | null {
+  const match = /^\/runs\/[^/]+\/([a-z]+)/.exec(pathname);
+  const found = SECTIONS.find((s) => s.section === match?.[1]);
+  return found?.section ?? null;
 }
 
 export function Layout() {
@@ -24,23 +33,17 @@ export function Layout() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const section = sectionOf(pathname);
-  const runPath = (name: string, page: string) => `/runs/${encodeURIComponent(name)}/${page}`;
 
-  const links: { section: Section; label: string; to: string }[] = [];
-  if (run !== null) {
-    links.push(
-      { section: "topics", label: "Topics", to: runPath(run, "topics") },
-      { section: "timeline", label: "Timeline", to: runPath(run, "timeline") },
-      { section: "shifts", label: "Shifts", to: runPath(run, "shifts") },
-    );
-  }
-  links.push({ section: "system", label: "System", to: "/system" });
+  // A new page starts at the top, as a detail view opened from a list should.
+  useEffect(() => {
+    window.scrollTo?.({ top: 0, left: 0 });
+  }, [pathname]);
 
   return (
     <div className="app">
       <header className="topbar">
         <div className="topbar-inner">
-          <Link to="/" className="brand">
+          <Link to={run === null ? "/" : href.timeline(run)} className="brand">
             <svg width="20" height="20" viewBox="0 0 32 32" aria-hidden="true">
               <path
                 d="M4 22c4 0 5-10 10-10s4 7 7 7 4-8 7-8"
@@ -52,25 +55,27 @@ export function Layout() {
             </svg>
             narrative-drift
           </Link>
-          <nav className="nav" aria-label="Main">
-            {links.map((link) => (
-              <Link
-                key={link.label}
-                to={link.to}
-                aria-current={link.section === section ? "page" : undefined}
-              >
-                {link.label}
-              </Link>
-            ))}
-          </nav>
+          {run !== null && (
+            <nav className="nav" aria-label="Main">
+              {SECTIONS.map((link) => (
+                <Link
+                  key={link.section}
+                  to={link.to(run)}
+                  aria-current={link.section === section ? "page" : undefined}
+                >
+                  {link.label}
+                </Link>
+              ))}
+            </nav>
+          )}
           {runs.data && runs.data.length > 0 && run !== null && (
             <label className="run-picker">
               <span>Run</span>
               <select
                 value={run}
                 onChange={(event) => {
-                  const page = section && section !== "system" ? section : "topics";
-                  navigate(runPath(event.target.value, page));
+                  const target = SECTIONS.find((s) => s.section === section) ?? SECTIONS[0];
+                  navigate(target.to(event.target.value));
                 }}
               >
                 {runs.data.map((r) => (

@@ -1,307 +1,170 @@
 import { Link, Navigate, useParams } from "react-router";
 
-import type { Interpretation, LLMCall, ShiftArticle, ShiftDetail, ShiftKeyword } from "../api";
-import { ChangeBadge, GroundingFlag, PageHeader, SignalBadge } from "../components/Bits";
-import { Async, Empty } from "../components/States";
+import type { ShiftDetail } from "../api";
 import {
-  classificationName,
-  count,
-  day,
-  decimal,
-  percent,
-  signalName,
-  topicName,
-  usd,
-} from "../format";
+  BackButton,
+  Band,
+  Card,
+  ClassificationBadge,
+  GroundingFlag,
+  SignalBadge,
+  Stat,
+} from "../components/Bits";
+import { NO_INTERPRETATION } from "../components/ShiftCards";
+import { Async, Empty } from "../components/States";
+import { count, date, dateTime, decimal, topicName } from "../format";
 import { href } from "../routes";
 import { useApi } from "../useApi";
 
-const DETAIL_NAMES: Record<string, string> = {
-  articles: "Articles",
-  periods: "Periods",
-  mean: "Mean",
-  stddev: "Standard deviation",
-  direction: "Direction",
-  distance: "Centroid distance",
-};
+const NO_DESCRIPTION = "No description for this side of the shift.";
 
-function detailValue(value: unknown): string {
-  if (typeof value === "number") return Number.isInteger(value) ? count(value) : decimal(value, 3);
-  if (typeof value === "string") return value;
-  return JSON.stringify(value);
-}
-
-function weightAndRank(weight: number | null, rank: number | null): string {
-  if (weight === null) return "-";
-  return rank === null ? decimal(weight, 3) : `${decimal(weight, 3)} (#${rank})`;
-}
-
-function KeywordTable({ keywords }: { keywords: ShiftKeyword[] }) {
-  if (keywords.length === 0) return <Empty title="No keyword changes recorded" />;
-  return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Keyword</th>
-            <th>Change</th>
-            <th className="num">Before</th>
-            <th className="num">After</th>
-          </tr>
-        </thead>
-        <tbody>
-          {keywords.map((k) => (
-            <tr key={k.term}>
-              <td>{k.term.replaceAll("_", " ")}</td>
-              <td>
-                <ChangeBadge change={k.change} />
-              </td>
-              <td className="num">{weightAndRank(k.weight_before, k.rank_before)}</td>
-              <td className="num">{weightAndRank(k.weight_after, k.rank_after)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="note">c-TF-IDF weight in the topic&apos;s keyword state, with its rank.</p>
-    </div>
-  );
-}
-
-function ArticleList({ articles, drift }: { articles: ShiftArticle[]; drift: boolean }) {
-  if (articles.length === 0) return <Empty title="No attributed articles" />;
-  return (
-    <ol className="article-list">
-      {articles.map((a) => (
-        <li key={a.article_id}>
-          <span className="rank">#{a.rank}</span>
-          <div>
-            <Link to={href.article(a.article_id)} className="article-title">
-              {a.title}
-            </Link>
-            <p className="article-meta">
-              <time dateTime={a.published_at}>{day(a.published_at)}</time>
-              {" · "}
-              <a href={a.url} target="_blank" rel="noreferrer noopener">
-                Source <span aria-hidden="true">↗</span>
-              </a>
-              {" · "}
-              {drift && a.displacement !== null
-                ? `displacement ${decimal(a.displacement, 3)}`
-                : `distance ${decimal(a.distance, 3)}`}
-            </p>
-            {a.summary && <p className="article-summary">{a.summary}</p>}
-          </div>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-function InterpretationCard({
-  interpretation,
-  articles,
-}: {
-  interpretation: Interpretation;
-  articles: ShiftArticle[];
-}) {
-  const rankOf = new Map(articles.map((a) => [a.article_id, a.rank]));
-  const ranks = (ids: number[]) =>
-    ids.length === 0
-      ? "-"
-      : ids
-          .map((id) => rankOf.get(id))
-          .sort((a, b) => (a ?? Infinity) - (b ?? Infinity))
-          .map((rank) => `#${rank ?? "?"}`)
-          .join(", ");
-  return (
-    <div className="card">
-      <div className="interpretation-head">
-        {interpretation.classification && (
-          <span className="badge">{classificationName(interpretation.classification)}</span>
-        )}
-        <GroundingFlag low={interpretation.low_grounding} />
-      </div>
-      {interpretation.summary && <p className="lead">{interpretation.summary}</p>}
-      {(interpretation.before_summary || interpretation.after_summary) && (
-        <div className="before-after">
-          <div>
-            <h3>Before</h3>
-            <p>{interpretation.before_summary ?? "-"}</p>
-          </div>
-          <div>
-            <h3>After</h3>
-            <p>{interpretation.after_summary ?? "-"}</p>
-          </div>
-        </div>
-      )}
-      {interpretation.justification && (
-        <p>
-          <span className="muted">Why: </span>
-          {interpretation.justification}
-        </p>
-      )}
-      <h3>Grounding</h3>
-      <dl className="facts">
-        <div>
-          <dt>Term coverage</dt>
-          <dd>{percent(interpretation.term_coverage)}</dd>
-        </div>
-        <div>
-          <dt>Disagreements</dt>
-          <dd>{interpretation.coverage_disagreements ?? "-"}</dd>
-        </div>
-      </dl>
-      <p className="note">
-        Term coverage is the share of cited keywords that occur in the attributed articles; below
-        80% the interpretation is flagged as low coverage.
-      </p>
-      {interpretation.grounding.length > 0 && (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Keyword</th>
-                <th>Cited in</th>
-                <th>Found in</th>
-              </tr>
-            </thead>
-            <tbody>
-              {interpretation.grounding.map((g) => {
-                const missing = g.cited_in.some((id) => !g.found_in.includes(id));
-                return (
-                  <tr key={g.term}>
-                    <td>
-                      {g.term.replaceAll("_", " ")}
-                      {missing && (
-                        <span className="flag flag-warning flag-inline">
-                          <span aria-hidden="true">!</span> not found
-                        </span>
-                      )}
-                    </td>
-                    <td>{ranks(g.cited_in)}</td>
-                    <td>{ranks(g.found_in)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function CallCard({ call }: { call: LLMCall }) {
-  return (
-    <dl className="facts card">
-      <div>
-        <dt>Model</dt>
-        <dd>
-          {call.provider} / {call.model}
-        </dd>
-      </div>
-      <div>
-        <dt>Prompt version</dt>
-        <dd>{call.prompt_version}</dd>
-      </div>
-      <div>
-        <dt>Tokens</dt>
-        <dd>
-          {count(call.input_tokens)} in, {count(call.output_tokens)} out
-        </dd>
-      </div>
-      <div>
-        <dt>Cost</dt>
-        <dd>{usd(call.cost_usd)}</dd>
-      </div>
-      <div>
-        <dt>Latency</dt>
-        <dd>{decimal(call.latency_ms, 0)} ms</dd>
-      </div>
-      <div>
-        <dt>Replayed</dt>
-        <dd>{call.cache_hit ? "Yes" : "No"}</dd>
-      </div>
-    </dl>
-  );
+/** The figures a signal was detected from, by type. */
+function keyFigures(shift: ShiftDetail): { label: string; value: string }[] {
+  const d = shift.details as Record<string, number | string | undefined>;
+  const number = (key: string, digits = 2) =>
+    typeof d[key] === "number" ? decimal(d[key] as number, digits) : "-";
+  const integer = (key: string) => (typeof d[key] === "number" ? count(d[key] as number) : "-");
+  const reference = shift.reference_period_start ? date(shift.reference_period_start, "long") : "-";
+  switch (shift.signal_type) {
+    case "drift":
+      return [
+        { label: "Centroid distance", value: number("distance", 3) },
+        {
+          label: "Usual distance (mean ± sd)",
+          value: `${number("mean", 3)} ± ${number("stddev", 3)}`,
+        },
+        { label: "Z-score", value: decimal(shift.score) },
+        { label: "Compared with", value: reference },
+      ];
+    case "volume":
+      return [
+        { label: "Articles in the period", value: integer("articles") },
+        { label: "Expected (mean ± sd)", value: `${number("mean", 1)} ± ${number("stddev", 1)}` },
+        { label: "Z-score", value: decimal(shift.score) },
+        {
+          label: "Direction",
+          value:
+            d.direction === "increase"
+              ? "Increase"
+              : d.direction === "decrease"
+                ? "Decrease"
+                : String(d.direction ?? "-"),
+        },
+      ];
+    case "birth":
+      return [{ label: "Articles in the first period", value: integer("articles") }];
+    case "death":
+      return [
+        { label: "Articles over its life", value: integer("articles") },
+        { label: "Periods tracked", value: integer("periods") },
+        { label: "Last period with articles", value: reference },
+      ];
+  }
 }
 
 function Shift({ shift }: { shift: ShiftDetail }) {
   const topic = topicName(shift.topic_id, shift.topic_label);
-  const episode = shift.last_period_start !== shift.period_start;
+  const interpretation = shift.interpretation;
+  const before = interpretation?.before_summary;
+  const after = interpretation?.after_summary ?? interpretation?.summary;
+  const figures = keyFigures(shift);
   return (
     <>
-      <PageHeader
-        eyebrow={
-          <>
-            <SignalBadge type={shift.signal_type} /> Shift {shift.id}
-          </>
-        }
-        title={
-          <>
-            {signalName(shift.signal_type)} of{" "}
-            <Link to={href.topic(shift.run, shift.topic_id)}>{topic}</Link>
-          </>
-        }
-      />
-      <dl className="facts">
-        <div>
-          <dt>Onset</dt>
-          <dd>{day(shift.period_start)}</dd>
+      <Band>
+        <div className="band-actions">
+          <BackButton fallback={href.shifts(shift.run)} />
+          <div className="band-actions-right">
+            <Link className="pill" to={href.topic(shift.run, shift.topic_id)}>
+              To topic
+            </Link>
+            <Link className="pill pill-tinted" to={href.shiftAnalytics(shift.run, shift.id)}>
+              <span aria-hidden="true">▤</span> Analytics
+            </Link>
+          </div>
         </div>
-        {episode && (
-          <div>
-            <dt>Last period</dt>
-            <dd>{day(shift.last_period_start)}</dd>
+        <div className="band-title">
+          <div className="badges">
+            <p className="eyebrow eyebrow-accent">Detailed analysis</p>
+            <SignalBadge type={shift.signal_type} />
+            <ClassificationBadge value={shift.classification} />
           </div>
-        )}
-        {shift.reference_period_start && (
-          <div>
-            <dt>Compared with</dt>
-            <dd>{day(shift.reference_period_start)}</dd>
-          </div>
-        )}
-        <div>
-          <dt>Score</dt>
-          <dd>{decimal(shift.score)}</dd>
+          <h1 className="display">
+            <Link to={href.topic(shift.run, shift.topic_id)} className="title-link">
+              {topic}
+            </Link>
+          </h1>
+          <p className="band-date">
+            {date(shift.period_start, "long")}
+            {shift.last_period_start !== shift.period_start &&
+              ` to ${date(shift.last_period_start, "long")}`}
+          </p>
+          <p className="lead">{shift.summary ?? NO_INTERPRETATION}</p>
         </div>
-        {Object.entries(shift.details).map(([key, value]) => (
-          <div key={key}>
-            <dt>{DETAIL_NAMES[key] ?? key}</dt>
-            <dd>{detailValue(value)}</dd>
-          </div>
-        ))}
-      </dl>
+      </Band>
+      <div className="page stack">
+        <div className="grid-2">
+          <Card eyebrow="Narrative before">
+            <p>{before ?? NO_DESCRIPTION}</p>
+          </Card>
+          <Card eyebrow="Narrative after" className="card-accent">
+            <p>{after ?? NO_DESCRIPTION}</p>
+          </Card>
+        </div>
 
-      <section aria-labelledby="interpretation">
-        <h2 id="interpretation">Interpretation</h2>
-        {shift.interpretation ? (
-          <InterpretationCard interpretation={shift.interpretation} articles={shift.articles} />
-        ) : (
-          <Empty title="Not interpreted">
-            <p>
-              Run <code>narrative-drift interpret</code> to explain this shift with an LLM.
+        {interpretation && (interpretation.classification || interpretation.justification) && (
+          <Card className="card-violet" eyebrow="Model assessment">
+            <div className="badges">
+              <ClassificationBadge value={interpretation.classification} />
+              <GroundingFlag
+                low={interpretation.low_grounding}
+                coverage={interpretation.term_coverage}
+              />
+            </div>
+            {interpretation.justification && <p>{interpretation.justification}</p>}
+            <p className="note">
+              The classification is the model&apos;s judgement and is not checked; term coverage is
+              the share of cited keywords found in the attributed articles.
             </p>
-          </Empty>
+          </Card>
         )}
-      </section>
 
-      <section aria-labelledby="keywords">
-        <h2 id="keywords">Keyword changes</h2>
-        <KeywordTable keywords={shift.keywords} />
-      </section>
+        <Card eyebrow="Key figures" title="What the detection is based on">
+          <dl className="grid-stats">
+            {figures.map((figure) => (
+              <Stat key={figure.label} label={figure.label} value={figure.value} />
+            ))}
+          </dl>
+        </Card>
 
-      <section aria-labelledby="articles">
-        <h2 id="articles">Attributed articles</h2>
-        <ArticleList articles={shift.articles} drift={shift.signal_type === "drift"} />
-      </section>
-
-      {shift.llm_call && (
-        <section aria-labelledby="llm-call">
-          <h2 id="llm-call">LLM call</h2>
-          <CallCard call={shift.llm_call} />
+        <section aria-labelledby="source-articles">
+          <div className="section-head">
+            <p className="eyebrow" id="source-articles">
+              Source articles
+            </p>
+            <p className="muted">
+              {count(shift.articles.length)} attributed{" "}
+              {shift.articles.length === 1 ? "article" : "articles"}
+            </p>
+          </div>
+          {shift.articles.length === 0 ? (
+            <Empty title="No articles are attributed to this shift." />
+          ) : (
+            <ol className="grid-articles">
+              {shift.articles.map((a) => (
+                <li key={a.article_id}>
+                  <Link className="article-tile" to={href.article(shift.run, a.article_id)}>
+                    <span className="eyebrow eyebrow-accent">
+                      #{a.rank} · {a.source}
+                    </span>
+                    <span className="article-tile-title">{a.title}</span>
+                    <span className="muted">{dateTime(a.published_at)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ol>
+          )}
         </section>
-      )}
+      </div>
     </>
   );
 }
@@ -310,9 +173,15 @@ export function ShiftPage() {
   const { run = "", shiftId = "" } = useParams();
   const valid = /^\d+$/.test(shiftId);
   const shift = useApi<ShiftDetail>(valid ? `/shifts/${shiftId}` : null);
-  if (!valid) return <Empty title="Shift not found" />;
+  if (!valid) {
+    return (
+      <div className="page">
+        <Empty title="Shift not found" />
+      </div>
+    );
+  }
   return (
-    <Async state={shift} label="Loading shift">
+    <Async state={shift} label="Loading shift" page>
       {(data) =>
         data.run === run ? (
           <Shift shift={data} />

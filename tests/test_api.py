@@ -464,11 +464,18 @@ def test_openapi_schema_and_docs_are_served(client: TestClient) -> None:
     assert schema["info"]["version"] == __version__
     assert {
         "/system",
+        "/system/llm-usage",
         "/runs",
         "/runs/{run}",
         "/runs/{run}/topics",
         "/runs/{run}/topics/{topic_id}",
+        "/runs/{run}/topics/{topic_id}/diagnostics",
+        "/runs/{run}/topic-index",
         "/runs/{run}/timeline",
+        "/runs/{run}/summary",
+        "/runs/{run}/diagnostics",
+        "/runs/{run}/articles",
+        "/runs/{run}/articles/{article_id}",
         "/shifts",
         "/shifts/{signal_id}",
         "/articles/by-url",

@@ -36,11 +36,11 @@ coverage simply stops: its topics are retired only once their weight has faded, 
 more later, which the recall curve shows. Because the corpus was built to contain these shifts,
 the numbers are a check that the pipeline works end to end, not a benchmark.
 
-![Timeline of the demo corpus with shift markers](docs/screenshots/timeline.png)
+![Timeline of the demo corpus: the newest day's articles by topic and the year's shifts in order](docs/screenshots/timeline.png)
 
 | Shift detail | Topics |
 |---|---|
-| ![A birth signal with its keywords, articles and interpretation](docs/screenshots/shift.png) | ![The topics of the demo run with their labels](docs/screenshots/topics.png) |
+| ![A drift signal with the narrative before and after, the model's assessment and its key figures](docs/screenshots/shift.png) | ![The topics of the demo run as cards with status, keywords and figures](docs/screenshots/topics.png) |
 
 ### TechCrunch slice
 
@@ -383,11 +383,18 @@ read-only transaction. It has no authentication; keep it on a trusted network.
 | endpoint | returns |
 |---|---|
 | `GET /system` | version, row counts, the latest checkpoint and the LLM cost summary from the ledger |
+| `GET /system/llm-usage` | the ledger's calls, tokens and cost per day, provider, model and purpose |
 | `GET /runs`, `GET /runs/{run}` | topic runs with their period, checkpoints and signal counts |
 | `GET /runs/{run}/topics` | topic states at a checkpoint (default the latest): label, description, article count, top keywords; `checkpoint_id`, `status`, `keywords`, `limit`, `offset` |
+| `GET /runs/{run}/topic-index` | every topic of the run, largest first, with its latest label and keywords, first and last period with articles, article and shift counts; `q`, `status`, `keywords`, `limit`, `offset` |
 | `GET /runs/{run}/topics/{topic_id}` | a topic's labels and its volume and keywords at every checkpoint |
+| `GET /runs/{run}/topics/{topic_id}/diagnostics` | per checkpoint the topic's mean distance to its centre, keyword stability and overlap with its label's keywords, its relabellings, and the articles nearest its centre |
 | `GET /runs/{run}/timeline` | article counts per topic for each checkpoint, plus shift markers; `since`, `until`, `topic_id` |
-| `GET /shifts` | signals; `run`, `type`, `topic_id`, `since`, `until` (onset period), `order`, `limit`, `offset` |
+| `GET /runs/{run}/summary` | articles, outliers and articles per topic published in a date range; `since`, `until` |
+| `GET /runs/{run}/diagnostics` | per checkpoint the articles, outliers, topics, labelled share, keyword stability and shifts by type |
+| `GET /runs/{run}/articles` | the run's articles with the topic each was assigned to, or none for an outlier; `q`, `topic_id`, `outliers`, `since`, `until`, `order`, `limit`, `offset` |
+| `GET /runs/{run}/articles/{article_id}` | an article's topic assignment in the run |
+| `GET /shifts` | signals; `run`, `type`, `classification`, `topic_id`, `article_id`, `q` (topic label, type or interpretation text), `since`, `until` (onset period), `order`, `limit`, `offset` |
 | `GET /shifts/{signal_id}` | a signal with its keyword changes, attributed articles, interpretation, grounding score and LLM call (provider, model, tokens, cost) |
 | `GET /articles/{article_id}`, `GET /articles/by-url?url=` | one article |
 
@@ -401,17 +408,27 @@ default no CORS headers are sent.
 
 ## Web UI
 
-The web UI in `web/` (React, Vite and TypeScript) shows what the pipeline found, read-only:
+The web UI in `web/` (React, Vite and TypeScript) shows what the pipeline found, read-only. Its
+main navigation has five sections for the chosen run, and every filter is part of the address,
+so a filtered view can be bookmarked or shared:
 
-- **Topics**: the topics of a run at a checkpoint, largest first, with label (or top keywords
-  while unlabelled), size and keywords.
-- **Timeline**: articles per topic and checkpoint as a line chart with a marker at each shift's
-  onset, filtered by date range and by up to eight topics.
-- **Shifts**: signals filtered by type and onset, and per shift its keyword changes before and
-  after, the attributed articles, the LLM interpretation with its term coverage and low-coverage
-  flag, and the cost of the call.
-- **Topic** and **article** pages, with a topic's label and keyword history, and a **System**
-  page with row counts, runs and the LLM cost summary.
+- **Timeline**: a summary of one day or calendar week (articles, topics, outliers and the
+  articles per topic, each leading to the matching articles), and the shifts of the chosen period
+  (a week, month, quarter, year or custom range) on a strip in time order and as cards.
+- **Shifts**: every shift as a card, searchable and filtered by type, interpretation and topic.
+  A shift's page shows the narrative before and after, the model's assessment with its term
+  coverage, the figures the detection is based on and the attributed articles; its **analytics**
+  view breaks the articles down by day and category and shows the keyword attribution, the
+  grounding of the interpretation, the LLM call and the topic's driver articles.
+- **Topics**: every topic of the run as a card with status, label (or top keywords while
+  unlabelled), keywords and figures, searchable and filtered by status. A topic's page shows its
+  article volume with the shifts marked, its label history and its shifts; its **analytics** view
+  shows keyword stability and label overlap over time, the relabellings, the driver articles and
+  the keyword history.
+- **Articles**: the run's articles, searchable and filtered by topic, date and outlier status. An
+  article's page shows its text, the topic it was assigned to and the shifts it is attributed to.
+- **Analyst**: a dashboard of the run's health over a chosen range: outlier rate, keyword
+  stability, label coverage and shifts per period, and the LLM ledger by day, purpose and model.
 
 `serve` also serves a production build of the UI at `/ui/` (and redirects `/` there) whenever
 `web/dist/index.html` exists; `NARRATIVE_DRIFT_UI_DIR` points it at another build. The UI calls

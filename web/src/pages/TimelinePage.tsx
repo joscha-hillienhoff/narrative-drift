@@ -1,303 +1,329 @@
-import { useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router";
 
-import { apiPath, type Timeline } from "../api";
-import { PageHeader, SignalBadge } from "../components/Bits";
+import {
+  apiPath,
+  SIGNAL_TYPES,
+  type PeriodSummary,
+  type RunSummary,
+  type ShiftSummary,
+} from "../api";
+import { Marker, Pill, Stat } from "../components/Bits";
+import { BarList } from "../components/Charts";
+import { RangeBar } from "../components/RangeBar";
+import { ShiftCards } from "../components/ShiftCards";
 import { Empty, ErrorState, Loading } from "../components/States";
-import { ChartLegend, TimelineChart, type Marker, type Series } from "../components/TimelineChart";
-import { count, day, decimal, topicName } from "../format";
+import {
+  addDays,
+  count,
+  date,
+  day,
+  mondayOf,
+  signalName,
+  topicName,
+  weekStart,
+  weekValue,
+} from "../format";
 import { useLayout } from "../layoutContext";
-import { href, runApi } from "../routes";
-import { useApi } from "../useApi";
+import { PERIOD_PRESETS, presetRange } from "../ranges";
+import { dateParam, href, runApi } from "../routes";
+import { useAllPages, useApi } from "../useApi";
+import { useFilters } from "../useFilters";
 
-/** At most this many topics are drawn, one categorical colour each. */
-const MAX_TOPICS = 8;
-const DEFAULT_TOPICS = 5;
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
+type Mode = "day" | "week";
 
-/**
- * Colour slots that stay with their topic: a topic keeps its slot while it is shown, and a newly
- * shown topic takes the lowest free one.
- */
-function useStableSlots(ids: number[]): Map<number, number> {
-  const [slots, setSlots] = useState(() => new Map<number, number>());
-  const next = new Map<number, number>();
-  for (const id of ids) {
-    const slot = slots.get(id);
-    if (slot !== undefined) next.set(id, slot);
-  }
-  for (const id of ids) {
-    if (next.has(id)) continue;
-    const used = new Set(next.values());
-    let slot = 1;
-    while (used.has(slot)) slot += 1;
-    next.set(id, slot);
-  }
-  const changed = next.size !== slots.size || [...next].some(([id, s]) => slots.get(id) !== s);
-  if (changed) setSlots(next);
-  return next;
+function PeriodSummaryCard({ run }: { run: string }) {
+  const navigate = useNavigate();
+  const { params, set } = useFilters();
+  const mode: Mode = params.get("mode") === "week" ? "week" : "day";
+  const span = useApi<PeriodSummary>(runApi(run, "/summary"));
+  const latest = span.data?.last_published ? day(span.data.last_published) : null;
+  const chosen = dateParam(params, "day") ?? latest;
+  const start = chosen === null ? null : mode === "week" ? mondayOf(chosen) : chosen;
+  const end = start === null ? null : mode === "week" ? addDays(start, 6) : start;
+  const summary = useApi<PeriodSummary>(
+    start === null ? null : apiPath(runApi(run, "/summary"), { since: start, until: end }),
+  );
+  const data = summary.data;
+  const error = span.error ?? summary.error;
+  const range = start !== null && end !== null ? { since: start, until: end } : null;
+  const periodLabel =
+    start === null || end === null
+      ? "No period"
+      : mode === "day"
+        ? date(start, "medium")
+        : `Week ${Number(weekValue(start).slice(-2))} · ${date(start, "short")} to ${date(end, "medium")}`;
+
+  return (
+    <section className="card summary-card" aria-labelledby="period-summary">
+      <div className="summary-main">
+        <div className="summary-head">
+          <div>
+            <p className="eyebrow">New articles</p>
+            <h2 id="period-summary">Period summary</h2>
+            <dl className="tiles-inline">
+              <Stat label="Articles" value={data ? count(data.articles) : "-"} />
+              <Stat label="Topics" value={data ? count(data.topics.length) : "-"} tone="accent" />
+              <div className="stat stat-warning">
+                <dt>Outliers</dt>
+                <dd>
+                  <button
+                    type="button"
+                    className="stat-button"
+                    disabled={!data || range === null}
+                    onClick={() =>
+                      range && navigate(href.articles(run, { ...range, outliers: true }))
+                    }
+                    aria-label={`Outliers: ${data ? count(data.outliers) : "-"}, show them`}
+                  >
+                    {data ? count(data.outliers) : "-"}
+                  </button>
+                </dd>
+              </div>
+            </dl>
+          </div>
+          <div className="summary-controls">
+            <div className="segmented" role="group" aria-label="Period length">
+              <Pill pressed={mode === "day"} onClick={() => set({ mode: null, day: chosen })}>
+                Daily
+              </Pill>
+              <Pill
+                pressed={mode === "week"}
+                onClick={() => set({ mode: "week", day: chosen && mondayOf(chosen) })}
+              >
+                Weekly
+              </Pill>
+            </div>
+            {mode === "day" ? (
+              <label className="field">
+                <span>Day</span>
+                <input
+                  type="date"
+                  value={chosen ?? ""}
+                  max={latest ?? undefined}
+                  onChange={(event) => event.target.value && set({ day: event.target.value })}
+                />
+              </label>
+            ) : (
+              <label className="field">
+                <span>Calendar week</span>
+                <input
+                  type="week"
+                  value={chosen ? weekValue(chosen) : ""}
+                  max={latest ? weekValue(latest) : undefined}
+                  onChange={(event) => {
+                    const monday = weekStart(event.target.value);
+                    if (monday) set({ day: monday });
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        </div>
+        {error ? (
+          <ErrorState
+            message={error.message}
+            onRetry={error === span.error ? span.reload : summary.reload}
+          />
+        ) : (
+          <p className="muted">
+            {!data
+              ? "Loading the period summary..."
+              : data.articles === 0
+                ? "No articles in this period."
+                : `${count(data.articles)} ${data.articles === 1 ? "article" : "articles"} in ${count(data.topics.length)} ${data.topics.length === 1 ? "topic" : "topics"} in this period.`}
+          </p>
+        )}
+        <p className="note">
+          Topics count when at least one article of the period was assigned to them; outliers are
+          articles the topic model assigned to none.
+        </p>
+      </div>
+      <aside className="panel frequency" aria-labelledby="topic-frequency">
+        <div className="card-head">
+          <div>
+            <p className="eyebrow">Distribution</p>
+            <h3 id="topic-frequency">Topic frequency</h3>
+            <p className="note">Articles per topic</p>
+          </div>
+          <span className="badge">{periodLabel}</span>
+        </div>
+        <div className="frequency-list">
+          {!data ? (
+            <Loading label="Loading topics" />
+          ) : data.topics.length === 0 ? (
+            <p className="state-empty">No topic assignments in this period.</p>
+          ) : (
+            <BarList
+              label="Topic frequency"
+              items={data.topics.map((t) => ({
+                key: t.topic_id,
+                name: topicName(t.topic_id, t.label),
+                title: topicName(t.topic_id, t.label),
+                value: t.article_count,
+                onSelect: () =>
+                  range && navigate(href.articles(run, { ...range, topic: t.topic_id })),
+              }))}
+            />
+          )}
+        </div>
+      </aside>
+    </section>
+  );
 }
 
-function shiftDays(iso: string, days: number): string {
-  return new Date(new Date(iso).getTime() + days * 86_400_000).toISOString().slice(0, 10);
+function ShiftStrip({
+  shifts,
+  onSelect,
+}: {
+  shifts: ShiftSummary[];
+  onSelect: (id: number) => void;
+}) {
+  const oldestFirst = [...shifts].reverse();
+  return (
+    <div className="strip" role="list" aria-label="Shifts in time order">
+      <div className="strip-line" aria-hidden="true" />
+      {oldestFirst.map((shift) => (
+        <div role="listitem" key={shift.id} className="strip-item">
+          <button
+            type="button"
+            onClick={() => onSelect(shift.id)}
+            aria-label={`${signalName(shift.signal_type)} of ${topicName(shift.topic_id, shift.topic_label)} on ${date(shift.period_start, "medium")}`}
+          >
+            <span className="strip-date">{date(shift.period_start, "medium")}</span>
+            <Marker type={shift.signal_type} />
+            <span className="strip-topic">{topicName(shift.topic_id, shift.topic_label)}</span>
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Results({ run, since, until }: { run: string; since: string; until: string }) {
+  const shifts = useAllPages<ShiftSummary>(
+    apiPath("/shifts", { run, since, until, order: "desc" }),
+  );
+  const [open, setOpen] = useState(true);
+  const [highlight, setHighlight] = useState<number | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const select = (id: number) => {
+    setOpen(true);
+    setHighlight(id);
+    window.clearTimeout(timer.current);
+    window.setTimeout(() => {
+      document
+        .getElementById(`shift-${id}`)
+        ?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    }, 80);
+    timer.current = window.setTimeout(() => setHighlight(null), 2800);
+  };
+
+  if (shifts.error) return <ErrorState message={shifts.error.message} onRetry={shifts.reload} />;
+  if (!shifts.data) return <Loading label="Loading shifts" />;
+  const items = shifts.data;
+  if (items.length === 0) return <Empty title="No shifts match the chosen period." />;
+  return (
+    <div className="results">
+      <section className="card" aria-labelledby="overview">
+        <div className="card-head">
+          <div>
+            <p className="eyebrow">Timeline</p>
+            <h2 id="overview">Chronological overview</h2>
+          </div>
+          <ul className="counters" aria-label="Shifts by type">
+            <li>
+              <strong>{count(items.length)}</strong> {items.length === 1 ? "shift" : "shifts"}
+            </li>
+            {SIGNAL_TYPES.map((type) => (
+              <li key={type} className={`kind-${type}`}>
+                <span className="dot" aria-hidden="true" />
+                <strong>{count(items.filter((s) => s.signal_type === type).length)}</strong>{" "}
+                {signalName(type)}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <ShiftStrip shifts={items} onSelect={select} />
+      </section>
+      <section className="card collapsible" aria-labelledby="card-timeline">
+        <button
+          type="button"
+          className="collapse-toggle"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <span>
+            <span className="eyebrow">Detail timeline</span>
+            <span className="h2" id="card-timeline">
+              Shifts as cards
+            </span>
+          </span>
+          <span className="chevron" aria-hidden="true">
+            ⌄
+          </span>
+        </button>
+        {open && (
+          <div className="collapse-body">
+            <ShiftCards shifts={items} highlight={highlight} label="Shift cards" />
+          </div>
+        )}
+      </section>
+    </div>
+  );
 }
 
 export function TimelinePage() {
   const { run = "" } = useParams();
   const { runs } = useLayout();
-  const [params, setParams] = useSearchParams();
-  const since = DATE.test(params.get("since") ?? "") ? params.get("since") : null;
-  const until = DATE.test(params.get("until") ?? "") ? params.get("until") : null;
-  const chosen = params
-    .getAll("topic")
-    .filter((value) => /^\d+$/.test(value))
-    .map(Number)
-    .slice(0, MAX_TOPICS);
-  const [filter, setFilter] = useState("");
-
-  const timeline = useApi<Timeline>(apiPath(runApi(run, "/timeline"), { since, until }));
-  const data = timeline.data ?? timeline.previous;
-  const runSummary = runs.data?.find((r) => r.name === run);
-
-  const ranked = data ? [...data.topics].sort((a, b) => b.article_count - a.article_count) : [];
-  const shown = chosen.length > 0 ? chosen : ranked.slice(0, DEFAULT_TOPICS).map((t) => t.topic_id);
-  const slots = useStableSlots(shown);
-
-  const setParam = (updates: Record<string, string | string[] | null>) => {
-    const next = new URLSearchParams(params);
-    for (const [name, value] of Object.entries(updates)) {
-      next.delete(name);
-      for (const item of value === null ? [] : Array.isArray(value) ? value : [value]) {
-        next.append(name, item);
-      }
-    }
-    setParams(next, { replace: true });
-  };
-  const toggleTopic = (topicId: number) => {
-    const next = shown.includes(topicId)
-      ? shown.filter((id) => id !== topicId)
-      : [...shown, topicId].slice(0, MAX_TOPICS);
-    setParam({ topic: next.map(String) });
-  };
-  const preset = (days: number | null) => {
-    if (days === null || !runSummary) return setParam({ since: null, until: null });
-    setParam({ since: shiftDays(runSummary.last_period_end, -days), until: null });
-  };
-
-  if (!data) {
-    if (timeline.error) {
-      return (
-        <>
-          <PageHeader title="Timeline" eyebrow={`Run ${run}`} />
-          <ErrorState message={timeline.error.message} onRetry={timeline.reload} />
-        </>
-      );
-    }
-    return (
-      <>
-        <PageHeader title="Timeline" eyebrow={`Run ${run}`} />
-        <Loading label="Loading timeline" />
-      </>
-    );
-  }
-
-  const names = new Map(data.topics.map((t) => [t.topic_id, topicName(t.topic_id, t.label)]));
-  const labels = data.checkpoints.map((c) => day(c.period_start));
-  const indexOf = new Map(data.checkpoints.map((c, i) => [c.checkpoint_id, i]));
-  const series: Series[] = shown
-    .filter((id) => names.has(id))
-    .map((id) => ({
-      id,
-      name: names.get(id) ?? `Topic ${id}`,
-      slot: slots.get(id) ?? 1,
-      values: data.checkpoints.map(
-        (c) => c.volumes.find((v) => v.topic_id === id)?.article_count ?? 0,
-      ),
-    }));
-  const visible = new Set(series.map((s) => s.id));
-  const shifts = data.shifts.filter((s) => visible.has(s.topic_id));
-  const markers: Marker[] = shifts.map((s) => ({
-    id: s.signal_id,
-    seriesId: s.topic_id,
-    index: indexOf.get(s.checkpoint_id) ?? 0,
-    type: s.signal_type,
-    href: href.shift(run, s.signal_id),
-  }));
-  const query = filter.trim().toLowerCase();
-  const pickable = ranked.filter(
-    (t) =>
-      query === "" ||
-      names.get(t.topic_id)?.toLowerCase().includes(query) ||
-      String(t.topic_id) === query,
-  );
+  const { params, set } = useFilters();
+  const summary: RunSummary | undefined = runs.data?.find((r) => r.name === run);
+  const first = summary ? day(summary.first_period_start) : null;
+  const last = summary ? addDays(day(summary.last_period_end), -1) : null;
+  const year = PERIOD_PRESETS[3]!;
+  const fallback = first && last ? presetRange(year, first, last) : null;
+  const since = dateParam(params, "since") ?? fallback?.since ?? null;
+  const until = dateParam(params, "until") ?? fallback?.until ?? null;
 
   return (
     <>
-      <PageHeader title="Timeline" eyebrow={`Run ${run}`}>
-        <p className="muted">
-          Articles per topic and checkpoint, with shift markers at each onset. Select a marker to
-          open the shift.
-        </p>
-      </PageHeader>
-      <div className="filters">
-        <label>
-          <span>From</span>
-          <input
-            type="date"
-            value={since ?? ""}
-            onChange={(event) => setParam({ since: event.target.value || null })}
-          />
-        </label>
-        <label>
-          <span>To</span>
-          <input
-            type="date"
-            value={until ?? ""}
-            onChange={(event) => setParam({ until: event.target.value || null })}
-          />
-        </label>
-        <div className="presets" role="group" aria-label="Date presets">
-          <button
-            type="button"
-            className="button"
-            onClick={() => preset(91)}
-            disabled={!runSummary}
-          >
-            Last 3 months
-          </button>
-          <button
-            type="button"
-            className="button"
-            onClick={() => preset(365)}
-            disabled={!runSummary}
-          >
-            Last year
-          </button>
-          <button type="button" className="button" onClick={() => preset(null)}>
-            All
-          </button>
+      <div className="hero">
+        <div className="page">
+          <h1 className="display">Timeline</h1>
+          <p className="lead">
+            Follow how the coverage changes: which topics appear, grow, move and fall silent, and
+            what the articles behind each shift say.
+          </p>
+          <PeriodSummaryCard run={run} />
+          <section className="card filter-top" aria-labelledby="period-filter">
+            <p className="eyebrow" id="period-filter">
+              Period
+            </p>
+            {first && last ? (
+              <RangeBar
+                presets={PERIOD_PRESETS}
+                first={first}
+                last={last}
+                value={{ since, until }}
+                custom
+                onChange={(range) => set({ since: range.since, until: range.until })}
+              />
+            ) : runs.error ? (
+              <ErrorState message={runs.error.message} onRetry={runs.reload} />
+            ) : (
+              <Loading label="Loading the run" />
+            )}
+          </section>
         </div>
-        <details className="topic-picker">
-          <summary className="button">
-            Topics ({series.length} of {MAX_TOPICS})
-          </summary>
-          <div className="picker-panel">
-            <input
-              type="search"
-              placeholder="Filter topics"
-              aria-label="Filter topics"
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-            />
-            <ul>
-              {pickable.map((t) => {
-                const checked = shown.includes(t.topic_id);
-                return (
-                  <li key={t.topic_id}>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={!checked && shown.length >= MAX_TOPICS}
-                        onChange={() => toggleTopic(t.topic_id)}
-                      />
-                      <span>{names.get(t.topic_id)}</span>
-                      <span className="muted">{count(t.article_count)}</span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        </details>
       </div>
-      {timeline.error && <ErrorState message={timeline.error.message} onRetry={timeline.reload} />}
-      {data.checkpoints.length === 0 ? (
-        <Empty title="No checkpoints in this range">
-          <p>Widen the date range.</p>
-        </Empty>
-      ) : series.length === 0 ? (
-        <Empty title="No topics selected">
-          <p>Choose up to {MAX_TOPICS} topics to draw.</p>
-        </Empty>
-      ) : (
-        <section className="card" aria-label="Topic volumes">
-          <ChartLegend series={series} />
-          <TimelineChart
-            title={`Articles per checkpoint for ${series.map((s) => s.name).join(", ")}`}
-            labels={labels}
-            series={series}
-            markers={markers}
-            dimmed={timeline.loading}
-          />
-          <details className="data-table">
-            <summary>Show as table</summary>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Period</th>
-                    {series.map((s) => (
-                      <th key={s.id} className="num">
-                        {s.name}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {labels.map((label, i) => (
-                    <tr key={label}>
-                      <td className="nowrap">{label}</td>
-                      {series.map((s) => (
-                        <td key={s.id} className="num">
-                          {count(s.values[i] ?? 0)}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
-        </section>
-      )}
-      <section aria-labelledby="timeline-shifts">
-        <h2 id="timeline-shifts">Shifts of the shown topics</h2>
-        {shifts.length === 0 ? (
-          <Empty title="No shifts in this range" />
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Onset</th>
-                  <th>Type</th>
-                  <th>Topic</th>
-                  <th className="num">Score</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shifts.map((s) => (
-                  <tr key={s.signal_id}>
-                    <td className="nowrap">
-                      <Link to={href.shift(run, s.signal_id)}>
-                        {labels[indexOf.get(s.checkpoint_id) ?? 0]}
-                      </Link>
-                    </td>
-                    <td>
-                      <SignalBadge type={s.signal_type} />
-                    </td>
-                    <td>
-                      <Link to={href.topic(run, s.topic_id)}>{names.get(s.topic_id)}</Link>
-                    </td>
-                    <td className="num">{decimal(s.score)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <div className="page">
+        <div className="filter-bottom">
+          {since && until ? <Results run={run} since={since} until={until} /> : null}
+          {runs.data && !summary && <Empty title={`Run ${run} not found`} />}
+        </div>
+      </div>
     </>
   );
 }

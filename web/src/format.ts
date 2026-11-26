@@ -9,14 +9,79 @@ export function day(iso: string): string {
   return new Date(iso).toISOString().slice(0, 10);
 }
 
-/** A period `[start, end)` as its first and last day. */
-export function period(start: string, end: string): string {
-  const first = day(start);
-  const last = new Date(new Date(end).getTime() - DAY_MS).toISOString().slice(0, 10);
-  return first === last ? first : `${first} to ${last}`;
+const dateFormats = {
+  long: new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" }),
+  medium: new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" }),
+  short: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }),
+  time: new Intl.DateTimeFormat("en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
+  }),
+};
+
+/** An ISO datetime or day as a date, e.g. "12 March 2025" (long), "12 Mar 2025" or "12 Mar". */
+export function date(iso: string, style: "long" | "medium" | "short" = "medium"): string {
+  return dateFormats[style].format(new Date(iso));
+}
+
+/** An ISO datetime as date and time in UTC. */
+export function dateTime(iso: string): string {
+  return `${dateFormats.time.format(new Date(iso))} UTC`;
+}
+
+/** The day `days` after a `YYYY-MM-DD` day (or before, if negative). */
+export function addDays(dayValue: string, days: number): string {
+  return new Date(new Date(`${dayValue}T00:00:00Z`).getTime() + days * DAY_MS)
+    .toISOString()
+    .slice(0, 10);
+}
+
+/** The day `months` before a `YYYY-MM-DD` day. */
+export function monthsBefore(dayValue: string, months: number): string {
+  const value = new Date(`${dayValue}T00:00:00Z`);
+  value.setUTCMonth(value.getUTCMonth() - months);
+  return value.toISOString().slice(0, 10);
+}
+
+/** The Monday of the ISO week of a `YYYY-MM-DD` day. */
+export function mondayOf(dayValue: string): string {
+  const weekday = new Date(`${dayValue}T00:00:00Z`).getUTCDay();
+  return addDays(dayValue, -((weekday + 6) % 7));
+}
+
+/** The ISO week of a day as an `<input type="week">` value, e.g. "2025-W03". */
+export function weekValue(dayValue: string): string {
+  const thursday = new Date(`${addDays(mondayOf(dayValue), 3)}T00:00:00Z`);
+  const year = thursday.getUTCFullYear();
+  const week = Math.floor((thursday.getTime() - Date.UTC(year, 0, 1)) / DAY_MS / 7) + 1;
+  return `${year}-W${String(week).padStart(2, "0")}`;
+}
+
+/** The Monday of an ISO week given as "YYYY-Www", or null. */
+export function weekStart(value: string): string | null {
+  const match = /^(\d{4})-W(\d{2})$/.exec(value);
+  if (!match) return null;
+  const jan4 = `${match[1]}-01-04`;
+  return addDays(mondayOf(jan4), (Number(match[2]) - 1) * 7);
+}
+
+/** Whole days from one `YYYY-MM-DD` day to another, both counted. */
+export function daySpan(first: string, last: string): number {
+  const diff = new Date(`${last}T00:00:00Z`).getTime() - new Date(`${first}T00:00:00Z`).getTime();
+  return Math.round(diff / DAY_MS) + 1;
 }
 
 const integer = new Intl.NumberFormat("en-US");
+const compactFormat = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+/** A number in compact notation, e.g. "1.2M". */
+export function compact(value: number): string {
+  return compactFormat.format(value);
+}
 
 export function count(value: number): string {
   return integer.format(value);
@@ -42,6 +107,19 @@ export function usd(value: number | null | undefined): string {
 
 export function topicName(topicId: number, label: string | null | undefined): string {
   return label ?? `Topic ${topicId}`;
+}
+
+/** A keyword as shown: multi-word terms are stored with underscores. */
+export function term(value: string): string {
+  return value.replaceAll("_", " ");
+}
+
+/** Text cut at a word boundary near `length` characters, with an ellipsis. */
+export function excerpt(text: string, length = 220): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= length) return flat;
+  const cut = flat.slice(0, length);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), length * 0.6)).trimEnd()}…`;
 }
 
 /** The label of a topic or, while it has none, its three best keywords. */

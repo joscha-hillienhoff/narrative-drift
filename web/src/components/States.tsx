@@ -45,23 +45,32 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
   );
 }
 
-/** Renders the loading and error states of `state`, and `children` once its data arrived. */
+/**
+ * Renders the loading and error states of `state`, and `children` once its data arrived. With
+ * `page`, the states sit in the page column, for views whose content spans the full width.
+ */
 export function Async<T>({
   state,
   children,
   label,
+  page = false,
 }: {
   state: ApiState<T>;
   children: (data: T) => ReactNode;
   label?: string;
+  page?: boolean;
 }) {
+  let placeholder: ReactNode = null;
   if (state.error) {
-    return state.error.status === 404 ? (
-      <ErrorState title="Not found." message={`The API reports: ${state.error.message}.`} />
-    ) : (
-      <ErrorState message={state.error.message} onRetry={state.reload} />
-    );
+    placeholder =
+      state.error.status === 404 ? (
+        <ErrorState title="Not found." message={`The API reports: ${state.error.message}.`} />
+      ) : (
+        <ErrorState message={state.error.message} onRetry={state.reload} />
+      );
+  } else if (state.data === undefined) {
+    placeholder = <Loading label={label} />;
   }
-  if (state.data === undefined) return <Loading label={label} />;
-  return <>{children(state.data)}</>;
+  if (placeholder !== null) return page ? <div className="page">{placeholder}</div> : placeholder;
+  return <>{children(state.data as T)}</>;
 }
