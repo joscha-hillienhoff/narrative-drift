@@ -12,6 +12,7 @@ from narrative_drift.signals.store import signals
 from narrative_drift.topics.periods import to_datetime
 from narrative_drift.topics.store import assignments, checkpoints
 from narrative_drift.user_topics.store import (
+    user_interpretations,
     user_signal_keywords,
     user_signals,
     user_topic_articles,
@@ -103,6 +104,10 @@ class WindowUserShift:
     details: dict[str, Any]
     gained: list[str]
     lost: list[str]
+    before_summary: str | None = None
+    """Set, with `after_summary` and `classification`, when the signal is interpreted."""
+    after_summary: str | None = None
+    classification: str | None = None
 
 
 @dataclass(frozen=True)
@@ -312,8 +317,9 @@ def window_user_shifts(
     conn: sa.Connection, run_name: str, first_day: date, last_day: date, keywords: int
 ) -> list[WindowUserShift]:
     """The user-topic signals of a run whose onset period overlaps `first_day` to `last_day`,
-    by onset, with up to `keywords` gained and lost keywords each."""
-    s, k = user_signals.c, user_signal_keywords.c
+    by onset, with up to `keywords` gained and lost keywords each and their interpretation if
+    there is one."""
+    s, k, i = user_signals.c, user_signal_keywords.c, user_interpretations.c
     rows = conn.execute(
         sa.select(
             s.id,
@@ -322,9 +328,13 @@ def window_user_shifts(
             s.signal_type,
             s.details,
             checkpoints.c.period_start,
+            i.before_summary,
+            i.after_summary,
+            i.classification,
         )
         .join(checkpoints, checkpoints.c.id == s.checkpoint_id)
         .join(user_topics, user_topics.c.id == s.user_topic_id)
+        .outerjoin(user_interpretations, i.signal_id == s.id)
         .where(checkpoints.c.run_name == run_name)
         .where(checkpoints.c.period_start < to_datetime(last_day + timedelta(days=1)))
         .where(checkpoints.c.period_end > to_datetime(first_day))
@@ -352,6 +362,9 @@ def window_user_shifts(
             details=row.details,
             gained=ranked(row.id, _GAINED, "weight_after"),
             lost=ranked(row.id, _LOST, "weight_before"),
+            before_summary=row.before_summary,
+            after_summary=row.after_summary,
+            classification=row.classification,
         )
         for row in rows
     ]

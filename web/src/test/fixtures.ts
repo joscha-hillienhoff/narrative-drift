@@ -473,6 +473,19 @@ export const userShift: UserShiftSummary = {
   checkpoint_id: 12,
   period_start: "2024-01-15T00:00:00Z",
   last_period_start: "2024-01-15T00:00:00Z",
+  interpreted: false,
+  classification: null,
+  low_grounding: null,
+  summary: null,
+};
+
+/** The same shift of a user topic once the model interpreted it. */
+export const interpretedUserShift: UserShiftSummary = {
+  ...userShift,
+  interpreted: true,
+  classification: "volume_change",
+  low_grounding: false,
+  summary: "More articles on pairing recycled panels with storage.",
 };
 
 export const userShiftDetail: UserShiftDetail = {
@@ -504,6 +517,37 @@ export const userShiftDetail: UserShiftDetail = {
       summary: null,
     },
   ],
+  interpretation: null,
+  llm_call: null,
+};
+
+export const interpretedUserShiftDetail: UserShiftDetail = {
+  ...userShiftDetail,
+  ...interpretedUserShift,
+  interpretation: {
+    summary: null,
+    before_summary: "Articles followed grid storage pilots.",
+    after_summary: "More articles on pairing recycled panels with storage.",
+    classification: "volume_change",
+    justification: "The usual storage pilots, covered more often [Article 1].",
+    term_coverage: 1,
+    coverage_disagreements: 0,
+    low_grounding: false,
+    grounding: [{ term: "grid_storage", cited_in: [501], found_in: [501] }],
+    created_at: "2024-01-22T00:00:00Z",
+  },
+  llm_call: {
+    id: 10,
+    provider: "replay",
+    model: "hand-written",
+    prompt_version: "user-volume-v1",
+    purpose: "interpret_user_volume",
+    input_tokens: 900,
+    output_tokens: 150,
+    cost_usd: 0,
+    latency_ms: 2,
+    cache_hit: true,
+  },
 };
 
 /** Two daily briefings, newest first. */

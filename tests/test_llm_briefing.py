@@ -15,12 +15,14 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 from test_api import RUN, seeded  # noqa: F401
+from test_llm_user_interpretations import Analyst
 from test_signals_pipeline import SIGNAL_CONFIG, stream  # noqa: F401
 
 from narrative_drift.cli import main
 from narrative_drift.llm.briefing import days, run_briefings
 from narrative_drift.llm.briefing_store import RunPeriod
 from narrative_drift.llm.calls import CallReport
+from narrative_drift.llm.interpret import run_user_interpretations
 from narrative_drift.llm.providers import Completion, RecordingProvider
 from narrative_drift.signals.run import run_signals
 from narrative_drift.user_topics import store as user_store
@@ -87,7 +89,7 @@ def test_a_briefing_is_built_from_the_day_and_its_window(seeded: sa.Engine) -> N
     (briefing,) = _rows(seeded, BRIEFINGS)
     assert briefing.day == drift.onset
     assert briefing.headline == "An invented day of bread and rockets."
-    assert (briefing.purpose, briefing.prompt_version) == ("daily_briefing", "briefing-v1")
+    assert (briefing.purpose, briefing.prompt_version) == ("daily_briefing", "briefing-v2")
     assert (briefing.provider, briefing.model, briefing.input_tokens) == (
         "ollama",
         "hand-written",
@@ -272,7 +274,7 @@ def test_user_topics_and_their_shifts_are_inputs(seeded: sa.Engine) -> None:
     assert topic_ref.startswith("T") and shift_ref.startswith("S")
     assert f"period starting {onset}: drift, not interpreted. Keywords gained: " in prompt
     assert "Topics marked as followed by the user were defined by the user" in prompt
-    assert "Shifts of topics followed by the user were not interpreted" in prompt
+    assert "Shifts of topics followed by the user that were not interpreted" in prompt
 
     run_briefings(seeded, RUN, Scribe(topic_ref, shift_ref), onset, onset, regenerate=True)
     (user_topic_id,) = _rows(seeded, "SELECT id FROM user_topics").pop()
@@ -302,6 +304,22 @@ def test_user_topics_and_their_shifts_are_inputs(seeded: sa.Engine) -> None:
         assert user_store.delete_topic(conn, user_topic_id)
     assert _rows(seeded, USER_ITEMS) == []
     assert len(_rows(seeded, BRIEFINGS)) == 1
+
+
+def test_an_interpreted_user_topic_shift_is_briefed_with_its_interpretation(
+    seeded: sa.Engine,
+) -> None:
+    onset = with_user_topic(seeded)
+    run_user_interpretations(seeded, RUN, Analyst(), ["drift"])
+    scribe = Scribe()
+    run_briefings(seeded, RUN, scribe, onset, onset)
+    (prompt,) = scribe.prompts
+    assert (
+        f"Bakery (followed by the user), period starting {onset}: drift, classified as a content "
+        "shift (a new event or subject). Before: The bakery topic covered bread and ovens. "
+        "After: It now covers rocket launches."
+    ) in prompt
+    assert "not interpreted" not in prompt
 
 
 def test_days_lie_inside_checkpoint_periods() -> None:

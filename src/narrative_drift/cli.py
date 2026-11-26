@@ -16,7 +16,7 @@ from narrative_drift.ingest import ingest
 from narrative_drift.llm import ledger, providers
 from narrative_drift.llm.briefing import run_briefings
 from narrative_drift.llm.calls import CallReport, LLMRunError
-from narrative_drift.llm.interpret import run_interpretations
+from narrative_drift.llm.interpret import run_interpretations, run_user_interpretations
 from narrative_drift.llm.labels import run_labels
 from narrative_drift.signals import store as signal_store
 from narrative_drift.signals.detect import SIGNAL_TYPES, SignalConfig
@@ -219,6 +219,18 @@ def build_parser() -> argparse.ArgumentParser:
         choices=SIGNAL_TYPES,
         help="only signals of this type; repeat for several (default: all)",
     )
+    interpret_parser.add_argument(
+        "--user-topics",
+        action="store_true",
+        help="interpret the shifts of user topics instead (types: "
+        + ", ".join(USER_SIGNAL_TYPES)
+        + ")",
+    )
+    interpret_parser.add_argument(
+        "--regenerate",
+        action="store_true",
+        help="request the signals already interpreted again and replace their interpretations",
+    )
 
     briefing_parser = commands.add_parser(
         "briefing", help="generate missing daily briefings of a run with an LLM"
@@ -399,9 +411,25 @@ def _llm(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Se
                 limit=args.limit,
             )
             _log_report("briefings", report)
+        elif args.user_topics:
+            report = run_user_interpretations(
+                engine,
+                args.run,
+                provider,
+                args.types or list(USER_SIGNAL_TYPES),
+                limit=args.limit,
+                regenerate=args.regenerate,
+            )
+            _log_report("user-topic interpretations", report)
         else:
-            types = args.types or list(SIGNAL_TYPES)
-            report = run_interpretations(engine, args.run, provider, types, limit=args.limit)
+            report = run_interpretations(
+                engine,
+                args.run,
+                provider,
+                args.types or list(SIGNAL_TYPES),
+                limit=args.limit,
+                regenerate=args.regenerate,
+            )
             _log_report("interpretations", report)
     except (LLMRunError, providers.ProviderConfigError, providers.ProviderUnavailable) as error:
         parser.exit(1, f"narrative-drift: {error}\n")
@@ -676,6 +704,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command in ("label", "interpret", "briefing", "llm"):
         if args.command == "briefing" and args.since and args.until and args.since > args.until:
             parser.error("--since must not be after --until")
+        if args.command == "interpret" and args.user_topics:
+            unknown = sorted(set(args.types or []) - set(USER_SIGNAL_TYPES))
+            if unknown:
+                parser.error(f"user topics have no {', '.join(unknown)} signals")
         _llm(parser, args, settings)
     elif args.command == "eval":
         _eval(parser, args, settings)

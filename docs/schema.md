@@ -5,8 +5,9 @@ managed by Alembic migrations in `src/narrative_drift/migrations/versions/`; the
 revision `0001`, `0002` adds source metadata to `articles`, `0003` adds keyword text, topic
 status and macro cluster, and topic assignments, `0004` adds shift-signal episodes with their
 attributed articles and keywords, `0005` adds topic labels, shift interpretations and the
-ledger's latency and cache hits, `0006` adds user topics with their results, and `0007` adds
-daily briefings. Apply them with `narrative-drift db upgrade`.
+ledger's latency and cache hits, `0006` adds user topics with their results, `0007` adds
+daily briefings, and `0008` adds the interpretations of user-topic shifts. Apply them with
+`narrative-drift db upgrade`.
 
 | table | one row per | written by |
 |---|---|---|
@@ -30,6 +31,8 @@ daily briefings. Apply them with `narrative-drift db upgrade`.
 | `user_topic_signals` | detected shift of a user topic | user topics |
 | `user_topic_signal_articles` | article attributed to a user topic's signal | user topics |
 | `user_topic_signal_keywords` | keyword change attributed to a user topic's signal | user topics |
+| `user_topic_shift_interpretations` | interpreted signal of a user topic | shift interpretation |
+| `user_topic_shift_interpretation_articles` | summary of an attributed article in a user topic's interpretation | shift interpretation |
 | `daily_briefings` | briefing of a day in a run | daily briefing |
 | `daily_briefing_items` | topic, user topic, shift or outlier shown in a briefing's prompt | daily briefing |
 
@@ -129,7 +132,7 @@ keywords as `entered`, a death its last keywords as `left`. Rows are deleted wit
 
 Ledger of every LLM request that got an answer, including answers that could not be used:
 `provider` (`replay`, `ollama` or `openrouter`), `model`, `prompt_version`, `purpose`
-(`topic_label`, `interpret_<signal type>` or `daily_briefing`), `input_tokens` and `output_tokens` as reported by
+(`topic_label`, `interpret_<signal type>`, `interpret_user_<signal type>` or `daily_briefing`), `input_tokens` and `output_tokens` as reported by
 the backend (as recorded, for a replayed reply), `cost_usd` (zero for replay and Ollama; null
 when a paid backend reported no cost), `latency_ms` and `cache_hit` (true when the reply came
 from a replay file rather than a model). Token counts and cost must be non-negative.
@@ -211,6 +214,16 @@ The shifts of user topics, shaped like `shift_signals`, `shift_signal_articles` 
 `shift_signal_keywords` with `user_topic_id` in place of `topic_id`. Only `volume` and `drift`
 occur, unique on `(user_topic_id, checkpoint_id, signal_type)`; their candidates are the topic's
 matched articles, and `distance` is measured to the user topic's centroid in the run's PCA space.
+
+## `user_topic_shift_interpretations`, `user_topic_shift_interpretation_articles`
+
+The interpretations of user-topic signals, shaped like `shift_interpretations` and
+`shift_interpretation_articles` with `signal_id` referencing `user_topic_signals`. There is no
+`summary` column, since only volume and drift occur: `before_summary`, `after_summary`,
+`classification`, `justification` and the grounding columns are always set, except
+`term_coverage`, which is null when the model cites no keyword. Rows are deleted with their
+signal, so recomputing a user topic deletes them, and changing a user topic's definition deletes
+them as well.
 
 ## `daily_briefings`
 

@@ -85,6 +85,25 @@ user_signal_keywords = sa.table(
     sa.column("rank_before", sa.Integer),
     sa.column("rank_after", sa.Integer),
 )
+user_interpretations = sa.table(
+    "user_topic_shift_interpretations",
+    sa.column("signal_id", sa.BigInteger),
+    sa.column("before_summary", sa.Text),
+    sa.column("after_summary", sa.Text),
+    sa.column("classification", sa.Text),
+    sa.column("justification", sa.Text),
+    sa.column("term_coverage", sa.Double),
+    sa.column("coverage_disagreements", sa.Integer),
+    sa.column("low_grounding", sa.Boolean),
+    sa.column("grounding", JSONB),
+    sa.column("llm_call_id", sa.BigInteger),
+)
+user_interpretation_articles = sa.table(
+    "user_topic_shift_interpretation_articles",
+    sa.column("signal_id", sa.BigInteger),
+    sa.column("article_id", sa.BigInteger),
+    sa.column("summary", sa.Text),
+)
 
 
 @dataclass(frozen=True)
@@ -149,7 +168,17 @@ def create_topic(
 def update_topic(
     conn: sa.Connection, topic_id: int, name: str, description: str, keywords: Sequence[str]
 ) -> UserTopic | None:
-    """Replace a user topic's definition; None when there is no such topic."""
+    """Replace a user topic's definition; None when there is no such topic.
+
+    The interpretations of its shifts are deleted, since their prompts showed the old
+    definition; its results stay until they are recomputed."""
+    conn.execute(
+        sa.delete(user_interpretations).where(
+            user_interpretations.c.signal_id.in_(
+                sa.select(user_signals.c.id).where(user_signals.c.user_topic_id == topic_id)
+            )
+        )
+    )
     statement = (
         sa.update(user_topics)
         .where(user_topics.c.id == topic_id)
@@ -326,7 +355,8 @@ def replace_results(
     checkpoint_ids: Sequence[int],
     results: Results,
 ) -> None:
-    """Replace a user topic's results in a run."""
+    """Replace a user topic's results in a run; the interpretations of its replaced signals are
+    deleted with them."""
     for table in (user_signals, user_topic_states, user_topic_articles):
         conn.execute(
             sa.delete(table).where(

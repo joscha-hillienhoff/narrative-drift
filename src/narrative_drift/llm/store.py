@@ -1,4 +1,5 @@
-"""Reading the evidence for prompts and writing topic labels and shift interpretations."""
+"""Reading the evidence for prompts and writing topic labels and shift interpretations, of the
+detected topics and of user topics."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -8,9 +9,18 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 
-from narrative_drift.llm.prompts import KeywordLists
+from narrative_drift.llm.prompts import KeywordLists, UserTopicContext
 from narrative_drift.signals.store import signal_articles, signal_keywords, signals
 from narrative_drift.topics.store import assignments, checkpoints, topic_states
+from narrative_drift.user_topics.store import (
+    user_interpretation_articles,
+    user_interpretations,
+    user_signal_articles,
+    user_signal_keywords,
+    user_signals,
+    user_topic_states,
+    user_topics,
+)
 
 articles = sa.table(
     "articles",
@@ -120,9 +130,10 @@ class SignalArticle:
 
 
 def pending_signals(
-    conn: sa.Connection, run_name: str, signal_types: Sequence[str]
+    conn: sa.Connection, run_name: str, signal_types: Sequence[str], regenerate: bool = False
 ) -> tuple[int, list[PendingSignal]]:
-    """How many signals of these types are already interpreted, and the others by onset."""
+    """How many signals of these types are already interpreted, and the others by onset; with
+    `regenerate`, none and all of them."""
     query = (
         sa.select(
             signals.c.id,
@@ -152,14 +163,98 @@ def pending_signals(
             details=row.details,
         )
         for row in rows
-        if row.interpreted is None
+        if regenerate or row.interpreted is None
     ]
     return len(rows) - len(pending), pending
 
 
-def keyword_lists(conn: sa.Connection, signal_id: int) -> KeywordLists:
-    """The signal's attributed keywords by kind of change, largest change in weight first."""
-    k = signal_keywords.c
+@dataclass(frozen=True)
+class PendingUserSignal:
+    id: int
+    signal_type: str
+    user_topic_id: int
+    checkpoint_id: int
+    reference_checkpoint_id: int | None
+    period_start: date
+    details: dict[str, Any]
+
+
+def pending_user_signals(
+    conn: sa.Connection, run_name: str, signal_types: Sequence[str], regenerate: bool = False
+) -> tuple[int, list[PendingUserSignal]]:
+    """How many user-topic signals of these types are already interpreted, and the others by
+    onset; with `regenerate`, none and all of them."""
+    s = user_signals.c
+    rows = conn.execute(
+        sa.select(
+            s.id,
+            s.signal_type,
+            s.user_topic_id,
+            s.checkpoint_id,
+            s.reference_checkpoint_id,
+            s.details,
+            checkpoints.c.period_start,
+            user_interpretations.c.signal_id.label("interpreted"),
+        )
+        .join(checkpoints, checkpoints.c.id == s.checkpoint_id)
+        .outerjoin(user_interpretations, user_interpretations.c.signal_id == s.id)
+        .where(checkpoints.c.run_name == run_name)
+        .where(s.signal_type.in_(signal_types))
+        .order_by(checkpoints.c.period_start, s.user_topic_id, s.signal_type)
+    ).all()
+    pending = [
+        PendingUserSignal(
+            id=row.id,
+            signal_type=row.signal_type,
+            user_topic_id=row.user_topic_id,
+            checkpoint_id=row.checkpoint_id,
+            reference_checkpoint_id=row.reference_checkpoint_id,
+            period_start=row.period_start.date(),
+            details=row.details,
+        )
+        for row in rows
+        if regenerate or row.interpreted is None
+    ]
+    return len(rows) - len(pending), pending
+
+
+def lock_user_signal(conn: sa.Connection, signal_id: int) -> bool:
+    """Keep a user topic's signal from being deleted until the transaction ends; False when it
+    is gone already, replaced by a recomputation of its topic."""
+    found = conn.execute(
+        sa.select(user_signals.c.id)
+        .where(user_signals.c.id == signal_id)
+        .with_for_update(key_share=True)
+    ).scalar_one_or_none()
+    return found is not None
+
+
+def user_topic_context(conn: sa.Connection, user_topic_id: int) -> UserTopicContext:
+    row = conn.execute(
+        sa.select(user_topics.c.name, user_topics.c.description, user_topics.c.keywords).where(
+            user_topics.c.id == user_topic_id
+        )
+    ).one()
+    return UserTopicContext(row.name, row.description, list(row.keywords))
+
+
+def user_topic_keywords(
+    conn: sa.Connection, user_topic_id: int, checkpoint_id: int, limit: int
+) -> list[str]:
+    """The keywords of a user topic's matched articles at a checkpoint, best first."""
+    keywords = conn.execute(
+        sa.select(user_topic_states.c.keywords).where(
+            user_topic_states.c.user_topic_id == user_topic_id,
+            user_topic_states.c.checkpoint_id == checkpoint_id,
+        )
+    ).scalar_one_or_none()
+    return [k["term"] for k in (keywords or [])[:limit]]
+
+
+def keyword_lists(conn: sa.Connection, signal_id: int, user: bool = False) -> KeywordLists:
+    """The signal's attributed keywords by kind of change, largest change in weight first; of a
+    user topic's signal with `user`."""
+    k = (user_signal_keywords if user else signal_keywords).c
     rows = conn.execute(
         sa.select(k.change, k.term)
         .where(k.signal_id == signal_id)
@@ -176,19 +271,23 @@ def keyword_lists(conn: sa.Connection, signal_id: int) -> KeywordLists:
     return KeywordLists(**lists)
 
 
-def attributed_articles(conn: sa.Connection, signal_id: int, max_chars: int) -> list[SignalArticle]:
-    """The signal's attributed articles by rank, their cleaned text cut to `max_chars`."""
+def attributed_articles(
+    conn: sa.Connection, signal_id: int, max_chars: int, user: bool = False
+) -> list[SignalArticle]:
+    """The signal's attributed articles by rank, their cleaned text cut to `max_chars`; of a
+    user topic's signal with `user`."""
+    ranked = user_signal_articles if user else signal_articles
     rows = conn.execute(
         sa.select(
-            signal_articles.c.rank,
+            ranked.c.rank,
             articles.c.id,
             articles.c.title,
             articles.c.clean_text,
             articles.c.keyword_text,
         )
-        .join(articles, articles.c.id == signal_articles.c.article_id)
-        .where(signal_articles.c.signal_id == signal_id)
-        .order_by(signal_articles.c.rank)
+        .join(articles, articles.c.id == ranked.c.article_id)
+        .where(ranked.c.signal_id == signal_id)
+        .order_by(ranked.c.rank)
     ).all()
     return [
         SignalArticle(
@@ -268,13 +367,20 @@ def insert_interpretation(
     values: dict[str, Any],
     article_summaries: dict[int, str],
     llm_call_id: int,
+    user: bool = False,
 ) -> None:
-    conn.execute(
-        sa.insert(interpretations).values(signal_id=signal_id, llm_call_id=llm_call_id, **values)
+    """Store the interpretation of a signal, of a user topic's signal with `user`, replacing one
+    stored before."""
+    table, summaries = (
+        (user_interpretations, user_interpretation_articles)
+        if user
+        else (interpretations, interpretation_articles)
     )
+    conn.execute(sa.delete(table).where(table.c.signal_id == signal_id))
+    conn.execute(sa.insert(table).values(signal_id=signal_id, llm_call_id=llm_call_id, **values))
     if article_summaries:
         conn.execute(
-            sa.insert(interpretation_articles),
+            sa.insert(summaries),
             [
                 {"signal_id": signal_id, "article_id": article_id, "summary": summary}
                 for article_id, summary in article_summaries.items()

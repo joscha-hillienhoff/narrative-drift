@@ -1,6 +1,6 @@
 {
   "model": "demo-fixture",
-  "prompt_version": "briefing-v1",
+  "prompt_version": "briefing-v2",
   "source": "written for the demo corpus",
   "input_tokens": 0,
   "output_tokens": 0,

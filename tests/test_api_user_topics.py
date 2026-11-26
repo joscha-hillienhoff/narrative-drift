@@ -8,10 +8,12 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from synthetic import SHIFT_WORDS
+from test_llm_user_interpretations import Analyst
 from test_signals_pipeline import SIGNAL_CONFIG, WEEKS, stream  # noqa: F401
 
 from narrative_drift.api import routes, schemas
 from narrative_drift.api.app import create_app
+from narrative_drift.llm.interpret import run_user_interpretations
 
 pytestmark = pytest.mark.db
 
@@ -109,6 +111,51 @@ def test_shifts_of_user_topics_list_and_detail(client: TestClient) -> None:
     assert any(k.change == "entered" and k.term in SHIFT_WORDS for k in detail.keywords)
     assert [a.rank for a in detail.articles] == list(range(1, len(detail.articles) + 1))
     assert all(a.displacement is not None and a.summary is None for a in detail.articles)
+    assert not detail.interpreted and detail.summary is None
+    assert detail.interpretation is None and detail.llm_call is None
+
+
+def test_shifts_of_user_topics_carry_their_interpretation(
+    client: TestClient,
+    stream: sa.Engine,  # noqa: F811
+) -> None:
+    topic_id = _create(client)["id"]
+    run_user_interpretations(stream, RUN, Analyst(), ["drift"])
+    shifts = _call(client, "GET", "/user-topic-shifts", params={"user_topic_id": topic_id})
+    items = [schemas.UserShiftSummary.model_validate(s) for s in shifts["items"]]
+    (drift,) = [s for s in items if s.signal_type == "drift"]
+    assert (drift.interpreted, drift.classification, drift.summary) == (
+        True,
+        "content_shift",
+        "It now covers rocket launches.",
+    )
+    assert drift.low_grounding is not None
+    assert all(not s.interpreted and s.summary is None for s in items if s.signal_type != "drift")
+
+    detail = schemas.UserShiftDetail.model_validate(
+        _call(client, "GET", f"/user-topic-shifts/{drift.id}")
+    )
+    interpretation = detail.interpretation
+    assert interpretation is not None and interpretation.summary is None
+    assert interpretation.before_summary == "The bakery topic covered bread and ovens."
+    assert interpretation.justification == "The articles turn to rockets [Article 1]."
+    assert {g.term for g in interpretation.grounding} >= {k.term for k in detail.keywords}
+    assert detail.llm_call is not None
+    assert (detail.llm_call.purpose, detail.llm_call.prompt_version) == (
+        "interpret_user_drift",
+        "user-drift-v1",
+    )
+    assert all(a.summary == f"Invented article {a.rank}." for a in detail.articles)
+
+    # The dashboard's ledger lists the new purpose.
+    usage = _call(client, "GET", "/system/llm-usage")
+    assert "interpret_user_drift" in {row["purpose"] for row in usage}
+
+    # Replacing the definition drops the interpretation with the recomputed shifts.
+    _call(client, "PUT", f"/user-topics/{topic_id}", json=BAKERY | {"description": "Changed."})
+    shifts = _call(client, "GET", "/user-topic-shifts", params={"user_topic_id": topic_id})
+    assert shifts["total"] > 0
+    assert not any(s["interpreted"] for s in shifts["items"])
 
 
 def test_replacing_a_topic_recomputes_it(client: TestClient) -> None:

@@ -44,13 +44,14 @@ export function ShiftCards({
                 <span className="badges">
                   {user && showTopic && <UserTopicBadge />}
                   <SignalBadge type={shift.signal_type} />
-                  {!user && <ClassificationBadge value={shift.classification} />}
+                  <ClassificationBadge value={shift.classification} />
                 </span>
               </span>
               <span className="shift-summary">
-                {user
-                  ? `Score ${decimal(shift.score)}. Open it for the keyword changes and the articles behind it.`
-                  : (shift.summary ?? NO_INTERPRETATION)}
+                {shift.summary ??
+                  (user
+                    ? `Score ${decimal(shift.score)}. Not interpreted yet: open it for the keyword changes and the articles behind it.`
+                    : NO_INTERPRETATION)}
               </span>
             </Link>
           </li>

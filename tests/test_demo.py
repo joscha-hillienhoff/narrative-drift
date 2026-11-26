@@ -45,6 +45,7 @@ def test_demo_runs_offline_and_finds_the_injected_events(
     # Every prompt of the demo has a recorded reply.
     assert "labels: 134 stored, 0 failed" in caplog.text
     assert "interpretations: 96 stored, 0 failed" in caplog.text
+    assert "user-topic interpretations: 16 stored, 0 failed" in caplog.text
     assert "briefings 2024-11-18 to 2024-11-24: 7 stored, 0 failed" in caplog.text
     assert "briefings 2025-03-24 to 2025-03-30: 7 stored, 0 failed" in caplog.text
     with engine.connect() as conn:
@@ -64,6 +65,8 @@ def test_demo_runs_offline_and_finds_the_injected_events(
     assert "briefings 2025-03-24 to 2025-03-30: 0 stored, 0 failed" in caplog.text
     assert "user topics: 0 added, 2 computed" in caplog.text
     assert _user_shifts(engine) == user_shifts
+    # Recomputing the user topics dropped their interpretations, requested again from replay.
+    assert "user-topic interpretations: 16 stored, 0 failed" in caplog.text
 
     # The example user topics show the recall burst and the turn of coverage to lawsuits.
     assert ("Battery safety", "volume", date(2024, 9, 23)) in user_shifts

@@ -31,6 +31,8 @@ TABLES = {
     "user_topic_signal_keywords",
     "daily_briefings",
     "daily_briefing_items",
+    "user_topic_shift_interpretations",
+    "user_topic_shift_interpretation_articles",
 }
 
 

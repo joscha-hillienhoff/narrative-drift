@@ -7,11 +7,13 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, distinct_on
 
-from narrative_drift.api import schemas
+from narrative_drift.api import calls, schemas
 from narrative_drift.topics.periods import to_datetime
 from narrative_drift.topics.store import checkpoints
 from narrative_drift.user_topics import store
 from narrative_drift.user_topics.store import (
+    user_interpretation_articles,
+    user_interpretations,
     user_signal_articles,
     user_signal_keywords,
     user_signals,
@@ -200,6 +202,10 @@ _SHIFT_COLUMNS = (
     user_signals.c.checkpoint_id,
     _onset.c.period_start,
     _last.c.period_start.label("last_period_start"),
+    (user_interpretations.c.signal_id.is_not(None)).label("interpreted"),
+    user_interpretations.c.classification,
+    user_interpretations.c.low_grounding,
+    user_interpretations.c.after_summary.label("summary"),
 )
 
 
@@ -208,6 +214,7 @@ def _shift_source() -> sa.Join:
         sa.join(user_signals, _onset, _onset.c.id == user_signals.c.checkpoint_id)
         .join(_last, _last.c.id == user_signals.c.last_checkpoint_id)
         .join(user_topics, user_topics.c.id == user_signals.c.user_topic_id)
+        .outerjoin(user_interpretations, user_interpretations.c.signal_id == user_signals.c.id)
     )
 
 
@@ -314,7 +321,7 @@ def shift(conn: sa.Connection, signal_id: int) -> schemas.UserShiftDetail | None
             k.term,
         )
     ).all()
-    sa_, a = user_signal_articles.c, articles.c
+    sa_, a, ia = user_signal_articles.c, articles.c, user_interpretation_articles.c
     ranked = conn.execute(
         sa.select(
             sa_.rank,
@@ -326,15 +333,23 @@ def shift(conn: sa.Connection, signal_id: int) -> schemas.UserShiftDetail | None
             a.categories,
             sa_.distance,
             sa_.displacement,
+            ia.summary,
         )
         .join(articles, a.id == sa_.article_id)
+        .outerjoin(
+            user_interpretation_articles,
+            sa.and_(ia.signal_id == sa_.signal_id, ia.article_id == sa_.article_id),
+        )
         .where(sa_.signal_id == signal_id)
         .order_by(sa_.rank)
     ).all()
+    interpretation, call = calls.interpretation(conn, user_interpretations, signal_id)
     return schemas.UserShiftDetail(
         **row._mapping,
         keywords=[schemas.ShiftKeyword(**kw._mapping) for kw in keywords],
-        articles=[schemas.ShiftArticle(**art._mapping, summary=None) for art in ranked],
+        articles=[schemas.ShiftArticle(**art._mapping) for art in ranked],
+        interpretation=interpretation,
+        llm_call=call,
     )
 
 
