@@ -7,7 +7,7 @@ from typing import Annotated, Literal, NoReturn
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
-from narrative_drift.api import queries, schemas
+from narrative_drift.api import diagnostics, queries, schemas
 
 router = APIRouter()
 
@@ -30,6 +30,9 @@ KeywordLimit = Annotated[
 ]
 Since = Annotated[date | None, Query(description="First day, inclusive (UTC).")]
 Until = Annotated[date | None, Query(description="Last day, inclusive (UTC).")]
+Text = Annotated[
+    str | None, Query(min_length=1, max_length=200, description="Text to match, ignoring case.")
+]
 
 
 def _not_found(what: str) -> NoReturn:
@@ -50,6 +53,12 @@ def _require_run(conn: sa.Connection, run: str) -> None:
 def get_system(conn: Conn) -> schemas.System:
     """Version, row counts, the latest checkpoint of any run and the LLM cost summary."""
     return queries.system(conn)
+
+
+@router.get("/system/llm-usage", tags=["system"])
+def get_llm_usage(conn: Conn) -> list[schemas.LLMUsageRow]:
+    """The cost ledger per day of the call (UTC), provider, model and purpose, latest first."""
+    return diagnostics.llm_usage(conn)
 
 
 @router.get("/runs", tags=["system"])
@@ -118,6 +127,92 @@ def get_timeline(
     return queries.timeline(conn, run, since, until, topic_id or [])
 
 
+@router.get("/runs/{run}/topic-index", tags=["topics"])
+def list_run_topics(
+    run: str,
+    conn: Conn,
+    q: Text = None,
+    status: Annotated[
+        schemas.TopicStatus | None, Query(description="Status at the topic's latest checkpoint.")
+    ] = None,
+    keywords: KeywordLimit = 8,
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> schemas.Page[schemas.TopicIndexEntry]:
+    """Every topic of a run, largest first, with its first and latest period and its shifts.
+
+    `q` matches the latest label and description, the latest keywords and `topic <id>`.
+    """
+    _require_run(conn, run)
+    return queries.topic_index(conn, run, q, status, keywords, limit, offset)
+
+
+@router.get("/runs/{run}/topics/{topic_id}/diagnostics", tags=["topics"])
+def get_topic_diagnostics(run: str, topic_id: TopicId, conn: Conn) -> schemas.TopicDiagnostics:
+    """A topic's spread and keyword overlaps per checkpoint, its relabelling, and the articles
+    nearest its centre at its latest checkpoint with articles."""
+    found = diagnostics.topic_diagnostics(conn, run, topic_id)
+    if found is None:
+        _require_run(conn, run)
+        _not_found(f"topic {topic_id} of run {run!r}")
+    return found
+
+
+@router.get("/runs/{run}/summary", tags=["topics"])
+def get_period_summary(
+    run: str, conn: Conn, since: Since = None, until: Until = None
+) -> schemas.PeriodSummary:
+    """The run's articles published from `since` to `until` (by publication day), the outliers
+    among them and the topics they were assigned to."""
+    _check_range(since, until)
+    _require_run(conn, run)
+    return queries.period_summary(conn, run, since, until)
+
+
+@router.get("/runs/{run}/diagnostics", tags=["system"])
+def get_run_diagnostics(run: str, conn: Conn) -> schemas.RunDiagnostics:
+    """Per checkpoint: articles, outliers, active topics, label coverage, keyword stability and
+    shift onsets by type."""
+    _require_run(conn, run)
+    return diagnostics.run_diagnostics(conn, run)
+
+
+@router.get("/runs/{run}/articles", tags=["articles"])
+def list_run_articles(
+    run: str,
+    conn: Conn,
+    q: Annotated[
+        str | None,
+        Query(min_length=1, max_length=200, description="Text in title, description or body."),
+    ] = None,
+    topic_id: Annotated[int | None, Query(ge=0, le=2**31 - 1)] = None,
+    outliers: Annotated[bool, Query(description="Only articles assigned to no topic.")] = False,
+    since: Since = None,
+    until: Until = None,
+    order: Annotated[
+        Literal["asc", "desc"], Query(description="Order by publication time.")
+    ] = "desc",
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> schemas.Page[schemas.RunArticle]:
+    """The articles a run processed, filtered by the day they were published."""
+    _check_range(since, until)
+    _require_run(conn, run)
+    return queries.run_articles(
+        conn, run, q, topic_id, outliers, since, until, order == "desc", limit, offset
+    )
+
+
+@router.get("/runs/{run}/articles/{article_id}", tags=["articles"])
+def get_article_assignment(run: str, article_id: BigintId, conn: Conn) -> schemas.ArticleAssignment:
+    """The checkpoint and topic the run assigned an article to."""
+    found = queries.article_assignment(conn, run, article_id)
+    if found is None:
+        _require_run(conn, run)
+        _not_found(f"article {article_id} in run {run!r}")
+    return found
+
+
 @router.get("/shifts", tags=["shifts"])
 def list_shifts(
     conn: Conn,
@@ -125,19 +220,41 @@ def list_shifts(
     type: Annotated[
         list[schemas.SignalType] | None, Query(description="Only these types; repeat for several.")
     ] = None,
+    classification: Annotated[
+        list[schemas.Classification] | None,
+        Query(description="Only interpretations of these classes; repeat for several."),
+    ] = None,
     topic_id: Annotated[int | None, Query(ge=0, le=2**31 - 1)] = None,
+    article_id: Annotated[
+        int | None, Query(ge=1, le=2**63 - 1, description="Only signals attributed to it.")
+    ] = None,
+    q: Text = None,
     since: Since = None,
     until: Until = None,
     order: Annotated[Literal["asc", "desc"], Query(description="Order by onset period.")] = "asc",
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> schemas.Page[schemas.ShiftSummary]:
-    """Shift signals, filtered by the day their onset period starts."""
+    """Shift signals, filtered by the day their onset period starts.
+
+    `q` matches the signal type, the interpretation and any label of the topic in the run.
+    """
     _check_range(since, until)
     if run is not None:
         _require_run(conn, run)
     return queries.shifts(
-        conn, run, type or [], topic_id, since, until, order == "desc", limit, offset
+        conn,
+        run,
+        type or [],
+        topic_id,
+        since,
+        until,
+        order == "desc",
+        limit,
+        offset,
+        classifications=classification or [],
+        article_id=article_id,
+        text=q,
     )
 
 
