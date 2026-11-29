@@ -21,7 +21,9 @@ BIRTH_VERSION = "birth-v1"
 DEATH_VERSION = "death-v1"
 VOLUME_VERSION = "volume-v1"
 DRIFT_VERSION = "drift-v1"
-BRIEFING_VERSION = "briefing-v1"
+USER_VOLUME_VERSION = "user-volume-v1"
+USER_DRIFT_VERSION = "user-drift-v1"
+BRIEFING_VERSION = "briefing-v2"
 
 MAX_LABEL_LENGTH = 60
 MAX_DESCRIPTION_LENGTH = 200
@@ -53,6 +55,15 @@ class KeywordLists:
 
     def terms(self) -> list[str]:
         return [*self.entered, *self.left, *self.rose, *self.fell]
+
+
+@dataclass(frozen=True)
+class UserTopicContext:
+    """A user topic's definition: it stands in for the label of a detected topic."""
+
+    name: str
+    description: str
+    keywords: list[str]
 
 
 @dataclass(frozen=True)
@@ -169,29 +180,50 @@ def death_prompt(
     )
 
 
+_VOLUME_NOTE = (
+    "That does not mean the topic changed: it may only be an unusually busy or quiet period for "
+    "the same kind of coverage. Do not claim a change unless the articles show one.\n\n"
+)
+_VOLUME_FIELDS = (
+    "Reply with only a JSON object with these fields:\n"
+    '"baseline_summary": one or two sentences on what the topic usually covers.\n'
+    '"period_summary": one or two sentences on what its coverage in this period is about.\n'
+    + _ARTICLE_SUMMARIES_FIELD
+    + _TERM_COVERAGE_FIELD
+    + f'"classification": "{VOLUME_CHANGE}" if the articles cover the usual subject and only '
+    f'the amount of coverage changed, "{CONTENT_SHIFT}" if they cover a new event or subject '
+    f'the topic did not cover before, or "{NARRATIVE_SHIFT}" if they cover the usual subject '
+    "but frame, emphasise or interpret it differently. Choose exactly one.\n"
+    '"justification": one or two sentences supporting the classification, citing the '
+    "articles by their [Article N] number."
+)
+_DRIFT_FIELDS = (
+    "Base your answer only on the material above. Reply with only a JSON object with these "
+    "fields:\n"
+    '"before_summary": one or two sentences on what the topic covered before the shift.\n'
+    '"after_summary": one or two sentences on what it covers after the shift.\n'
+    + _ARTICLE_SUMMARIES_FIELD
+    + _TERM_COVERAGE_FIELD
+    + f'"classification": "{CONTENT_SHIFT}" if the articles cover a new event or subject the '
+    f'topic did not cover before, or "{NARRATIVE_SHIFT}" if they cover the same event or '
+    "subject as before but frame, emphasise or interpret it differently. Choose exactly "
+    "one.\n"
+    '"justification": one or two sentences supporting the classification, citing the '
+    "articles by their [Article N] number."
+)
+
+
 def volume_prompt(
     context: str, direction: str, keywords: KeywordLists, articles: Sequence[PromptArticle]
 ) -> str:
     """A volume signal is not necessarily a shift: the prompt allows `volume_change`."""
     amount = "more" if direction == "increase" else "less"
     return (
-        f"A news topic received {amount} coverage than usual in one period. That does not mean "
-        "the topic changed: it may only be an unusually busy or quiet period for the same kind "
-        "of coverage. Do not claim a change unless the articles show one.\n\n"
+        f"A news topic received {amount} coverage than usual in one period. {_VOLUME_NOTE}"
         f"Topic: {context}\n\n"
         f"Keyword changes against the previous period:\n{_keyword_lines(keywords)}\n\n"
         f"Articles of the topic in this period, most central first:{_articles_block(articles)}"
-        "\n\nReply with only a JSON object with these fields:\n"
-        '"baseline_summary": one or two sentences on what the topic usually covers.\n'
-        '"period_summary": one or two sentences on what its coverage in this period is about.\n'
-        + _ARTICLE_SUMMARIES_FIELD
-        + _TERM_COVERAGE_FIELD
-        + f'"classification": "{VOLUME_CHANGE}" if the articles cover the usual subject and only '
-        f'the amount of coverage changed, "{CONTENT_SHIFT}" if they cover a new event or subject '
-        f'the topic did not cover before, or "{NARRATIVE_SHIFT}" if they cover the usual subject '
-        "but frame, emphasise or interpret it differently. Choose exactly one.\n"
-        '"justification": one or two sentences supporting the classification, citing the '
-        "articles by their [Article N] number."
+        f"\n\n{_VOLUME_FIELDS}"
     )
 
 
@@ -202,19 +234,60 @@ def drift_prompt(context: str, keywords: KeywordLists, articles: Sequence[Prompt
         f"Topic before the shift: {context}\n\n"
         f"{_keyword_lines(keywords)}\n\n"
         "Articles that moved the topic in its new direction, most relevant first:"
-        f"{_articles_block(articles)}\n\n"
-        "Base your answer only on the material above. Reply with only a JSON object with these "
-        "fields:\n"
-        '"before_summary": one or two sentences on what the topic covered before the shift.\n'
-        '"after_summary": one or two sentences on what it covers after the shift.\n'
-        + _ARTICLE_SUMMARIES_FIELD
-        + _TERM_COVERAGE_FIELD
-        + f'"classification": "{CONTENT_SHIFT}" if the articles cover a new event or subject the '
-        f'topic did not cover before, or "{NARRATIVE_SHIFT}" if they cover the same event or '
-        "subject as before but frame, emphasise or interpret it differently. Choose exactly "
-        "one.\n"
-        '"justification": one or two sentences supporting the classification, citing the '
-        "articles by their [Article N] number."
+        f"{_articles_block(articles)}\n\n{_DRIFT_FIELDS}"
+    )
+
+
+def _user_topic_lines(topic: UserTopicContext) -> str:
+    return (
+        f"Topic followed by the user: {topic.name}\n"
+        f"Its description: {topic.description or '(none)'}\n"
+        f"The user defined it by the keywords {_terms(topic.keywords)}. Its articles are those "
+        "that contain one of them, and those close in meaning to the articles that do."
+    )
+
+
+def user_volume_prompt(
+    topic: UserTopicContext,
+    direction: str,
+    before: Sequence[str],
+    after: Sequence[str],
+    keywords: KeywordLists,
+    articles: Sequence[PromptArticle],
+) -> str:
+    """The volume prompt for a user topic: its definition in place of a label, and the top
+    keywords of its articles in the previous period (`before`) and in this one (`after`)."""
+    amount = "more" if direction == "increase" else "less"
+    return (
+        f"A topic that a user follows received {amount} coverage than usual in one period. "
+        f"{_VOLUME_NOTE}"
+        f"{_user_topic_lines(topic)}\n\n"
+        f"Top keywords of its articles in the previous period: {_terms(before)}\n"
+        f"Top keywords of its articles in this period: {_terms(after)}\n\n"
+        f"Keyword changes against the previous period:\n{_keyword_lines(keywords)}\n\n"
+        f"Articles of the topic in this period, most central first:{_articles_block(articles)}"
+        f"\n\n{_VOLUME_FIELDS}"
+    )
+
+
+def user_drift_prompt(
+    topic: UserTopicContext,
+    before: Sequence[str],
+    after: Sequence[str],
+    keywords: KeywordLists,
+    articles: Sequence[PromptArticle],
+) -> str:
+    """The drift prompt for a user topic: its definition in place of a label, and the top
+    keywords of its articles in the compared periods, before and after the shift."""
+    return (
+        "A shift was detected in a topic that a user follows: its recent articles moved away "
+        "from what the topic covered before.\n\n"
+        f"{_user_topic_lines(topic)}\n\n"
+        f"Top keywords of its articles before the shift: {_terms(before)}\n"
+        f"Top keywords of its articles after the shift: {_terms(after)}\n\n"
+        f"{_keyword_lines(keywords)}\n\n"
+        "Articles that moved the topic in its new direction, most relevant first:"
+        f"{_articles_block(articles)}\n\n{_DRIFT_FIELDS}"
     )
 
 
@@ -352,7 +425,8 @@ class BriefingTopic:
 class BriefingShift:
     """A shift in the briefing's window. For a detected topic it is interpreted: `before` and
     `after` are set for drift and volume, `summary` for birth and death. A user topic's shift
-    (volume or drift) is not interpreted and comes with its keyword changes instead."""
+    (volume or drift) is interpreted like a detected topic's when `after` is set, and else
+    described by its keyword changes."""
 
     rank: int
     topic: str
@@ -368,6 +442,11 @@ class BriefingShift:
     """A user topic's keywords that entered or rose."""
     lost: list[str] = field(default_factory=list)
     """A user topic's keywords that left or fell."""
+
+    @property
+    def keywords_only(self) -> bool:
+        """A user topic's shift without an interpretation."""
+        return self.user and self.after is None
 
 
 @dataclass(frozen=True)
@@ -446,7 +525,7 @@ def _shift_line(shift: BriefingShift) -> str:
         f"- [{SHIFT_REF}{shift.rank}] {shift.topic}{_USER_MARK if shift.user else ''}, "
         f"period starting {shift.period_start}: "
     )
-    if shift.user:
+    if shift.keywords_only:
         return _user_shift_line(shift, head)
     classified = (
         f", classified as {_CLASSIFICATION_NAMES[shift.classification]}"
@@ -519,9 +598,10 @@ def briefing_prompt(briefing: BriefingInput, synthesis_threshold: int) -> str:
         else ""
     )
     user_shifts = (
-        "Shifts of topics followed by the user were not interpreted. Describe them only from "
-        "their kind and keyword changes, and do not guess their cause.\n\n"
-        if any(s.user for s in briefing.shifts)
+        "Shifts of topics followed by the user that were not interpreted come with their keyword "
+        "changes only. Describe those only from their kind and keyword changes, and do not guess "
+        "their cause.\n\n"
+        if any(s.keywords_only for s in briefing.shifts)
         else ""
     )
     return (

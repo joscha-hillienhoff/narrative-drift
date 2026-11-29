@@ -1,6 +1,6 @@
 import { Link, Navigate, useParams } from "react-router";
 
-import type { ShiftDetail } from "../api";
+import type { Interpretation, ShiftDetail } from "../api";
 import {
   BackButton,
   Band,
@@ -19,11 +19,43 @@ import { useApi } from "../useApi";
 
 const NO_DESCRIPTION = "No description for this side of the shift.";
 
-function Shift({ shift }: { shift: ShiftDetail }) {
-  const topic = topicName(shift.topic_id, shift.topic_label);
-  const interpretation = shift.interpretation;
+/** The narrative before and after a shift and the model's assessment, for either kind of topic. */
+export function InterpretationCards({ interpretation }: { interpretation: Interpretation | null }) {
   const before = interpretation?.before_summary;
   const after = interpretation?.after_summary ?? interpretation?.summary;
+  return (
+    <>
+      <div className="grid-2">
+        <Card eyebrow="Narrative before">
+          <p>{before ?? NO_DESCRIPTION}</p>
+        </Card>
+        <Card eyebrow="Narrative after" className="card-accent">
+          <p>{after ?? NO_DESCRIPTION}</p>
+        </Card>
+      </div>
+
+      {interpretation && (interpretation.classification || interpretation.justification) && (
+        <Card className="card-violet" eyebrow="Model assessment">
+          <div className="badges">
+            <ClassificationBadge value={interpretation.classification} />
+            <GroundingFlag
+              low={interpretation.low_grounding}
+              coverage={interpretation.term_coverage}
+            />
+          </div>
+          {interpretation.justification && <p>{interpretation.justification}</p>}
+          <p className="note">
+            The classification is the model&apos;s judgement and is not checked; term coverage is
+            the share of cited keywords found in the attributed articles.
+          </p>
+        </Card>
+      )}
+    </>
+  );
+}
+
+function Shift({ shift }: { shift: ShiftDetail }) {
+  const topic = topicName(shift.topic_id, shift.topic_label);
   const figures = keyFigures(shift);
   return (
     <>
@@ -59,31 +91,7 @@ function Shift({ shift }: { shift: ShiftDetail }) {
         </div>
       </Band>
       <div className="page stack">
-        <div className="grid-2">
-          <Card eyebrow="Narrative before">
-            <p>{before ?? NO_DESCRIPTION}</p>
-          </Card>
-          <Card eyebrow="Narrative after" className="card-accent">
-            <p>{after ?? NO_DESCRIPTION}</p>
-          </Card>
-        </div>
-
-        {interpretation && (interpretation.classification || interpretation.justification) && (
-          <Card className="card-violet" eyebrow="Model assessment">
-            <div className="badges">
-              <ClassificationBadge value={interpretation.classification} />
-              <GroundingFlag
-                low={interpretation.low_grounding}
-                coverage={interpretation.term_coverage}
-              />
-            </div>
-            {interpretation.justification && <p>{interpretation.justification}</p>}
-            <p className="note">
-              The classification is the model&apos;s judgement and is not checked; term coverage is
-              the share of cited keywords found in the attributed articles.
-            </p>
-          </Card>
-        )}
+        <InterpretationCards interpretation={shift.interpretation} />
 
         <Card eyebrow="Key figures" title="What the detection is based on">
           <dl className="grid-stats">

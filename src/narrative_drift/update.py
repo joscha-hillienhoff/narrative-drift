@@ -11,8 +11,9 @@ configuration. An update
 2. detects the signals of the new checkpoints;
 3. recomputes the user topics whose results are older than the run's latest checkpoint or than
    their definition;
-4. if asked, labels the new topics, interprets the new shifts and writes the briefings of the
-   days after the run's last briefing (for a run without briefings, of the new days).
+4. if asked, labels the new topics, interprets the new shifts, those of the user topics included
+   (recomputing a user topic drops the interpretations of its shifts), and writes the briefings
+   of the days after the run's last briefing (for a run without briefings, of the new days).
 
 Every step processes only what is missing, so an update without new days changes nothing and an
 interrupted one is completed by the next. A run continued this way has the same checkpoints,
@@ -31,7 +32,7 @@ import sqlalchemy as sa
 from narrative_drift.llm import briefing_store
 from narrative_drift.llm.briefing import run_briefings
 from narrative_drift.llm.calls import CallReport
-from narrative_drift.llm.interpret import run_interpretations
+from narrative_drift.llm.interpret import run_interpretations, run_user_interpretations
 from narrative_drift.llm.labels import run_labels
 from narrative_drift.llm.providers import Provider
 from narrative_drift.signals.detect import SIGNAL_TYPES, SignalConfig
@@ -41,6 +42,7 @@ from narrative_drift.topics.model import TopicModelConfig
 from narrative_drift.topics.periods import Period
 from narrative_drift.topics.run import RunReport, param_differences, run_params, run_topics
 from narrative_drift.user_topics import store as user_topic_store
+from narrative_drift.user_topics.run import SIGNAL_TYPES as USER_SIGNAL_TYPES
 from narrative_drift.user_topics.run import (
     UserTopicConfig,
     UserTopicReport,
@@ -52,6 +54,8 @@ logger = logging.getLogger(__name__)
 
 LABEL, INTERPRET, BRIEFING = "label", "interpret", "briefing"
 LLM_STEPS = (LABEL, INTERPRET, BRIEFING)
+USER_INTERPRET = "interpret user topics"
+"""Report key of the interpretations of user-topic shifts, requested by the interpret step."""
 
 
 class UpdateError(Exception):
@@ -147,6 +151,9 @@ def update_run(
     if INTERPRET in steps:
         report.llm[INTERPRET] = run_interpretations(
             engine, run_name, provider, SIGNAL_TYPES, limit=limit
+        )
+        report.llm[USER_INTERPRET] = run_user_interpretations(
+            engine, run_name, provider, USER_SIGNAL_TYPES, limit=limit
         )
     if BRIEFING in steps:
         days = briefing_days(engine, run_name, previous_end)

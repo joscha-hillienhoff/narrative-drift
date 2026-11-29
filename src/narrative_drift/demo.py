@@ -3,10 +3,11 @@
 The corpus (`demo/corpus.parquet`) holds invented articles with injected shifts and their
 embeddings, computed once with the model named in the file's metadata, so no model is loaded
 and nothing is downloaded. The example user topics in `demo/user_topics.yaml` are added when
-missing and matched against the run. Labels, interpretations and the daily briefings of two
-weeks come from the replies recorded for this corpus in `demo/llm-replay` through the `replay`
-provider, at no cost. Every step processes only what is missing, so the demo can be re-run on
-the same database.
+missing and matched against the run. Labels, the interpretations of the detected and the user
+topics' shifts and the daily briefings of two weeks come from the replies recorded for this
+corpus in `demo/llm-replay` through the `replay` provider, at no cost. Every step processes only
+what is missing, so the demo can be re-run on the same database; the user topics are recomputed
+each time, so their interpretations are requested again, from the same recorded replies.
 """
 
 import logging
@@ -24,7 +25,7 @@ from sqlalchemy.dialects.postgresql import insert
 from narrative_drift import keywords
 from narrative_drift.ingest import Article, canonical_url, ingest
 from narrative_drift.llm.briefing import run_briefings
-from narrative_drift.llm.interpret import run_interpretations
+from narrative_drift.llm.interpret import run_interpretations, run_user_interpretations
 from narrative_drift.llm.labels import run_labels
 from narrative_drift.llm.providers import ReplayProvider
 from narrative_drift.signals.detect import SIGNAL_TYPES, SignalConfig
@@ -34,6 +35,7 @@ from narrative_drift.topics.periods import Period
 from narrative_drift.topics.run import run_topics
 from narrative_drift.user_topics import store as user_topic_store
 from narrative_drift.user_topics.matching import normalize_keywords
+from narrative_drift.user_topics.run import SIGNAL_TYPES as USER_SIGNAL_TYPES
 from narrative_drift.user_topics.run import UserTopicConfig, run_user_topics
 
 logger = logging.getLogger(__name__)
@@ -163,6 +165,12 @@ def run_demo(engine: sa.Engine, fixture_dir: Path = FIXTURE_DIR) -> None:
     interpretations = run_interpretations(engine, RUN_NAME, provider, SIGNAL_TYPES)
     logger.info(
         "interpretations: %d stored, %d failed", interpretations.stored, interpretations.failed
+    )
+    user_interpretations = run_user_interpretations(engine, RUN_NAME, provider, USER_SIGNAL_TYPES)
+    logger.info(
+        "user-topic interpretations: %d stored, %d failed",
+        user_interpretations.stored,
+        user_interpretations.failed,
     )
     for since, until in BRIEFING_WEEKS:
         briefings = run_briefings(engine, RUN_NAME, provider, since, until)

@@ -8,10 +8,10 @@ that caused it. An optional LLM layer turns each flagged shift into a short befo
 explanation, checks that the terms it cites really appear in the attributed articles, writes a
 daily briefing of each day's news, shifts and outliers, and records the token cost of every
 call. Users can also define topics of their own by a name and keywords; each run matches
-articles to them and flags their volume spikes and drift the same way, and the daily briefing
-covers them too. A run can be continued every day: `update` reads the new days' articles and
-continues the saved model state, with the same result as computing the whole range at once.
-It runs on a public TechCrunch dataset that each user
+articles to them and flags their volume spikes and drift the same way, the LLM layer explains
+those shifts too, and the daily briefing covers them. A run can be continued every day: `update`
+reads the new days' articles and continues the saved model state, with the same result as
+computing the whole range at once. It runs on a public TechCrunch dataset that each user
 downloads, and `make demo` runs the whole pipeline offline on a small synthetic corpus, with no
 download and no API key.
 
@@ -134,7 +134,7 @@ make demo-down     # removes the demo's containers and database
 It starts a throwaway database next to the app image ([demo/compose.yaml](demo/compose.yaml)),
 then `narrative-drift demo` loads the corpus and runs every step: keywords, the weekly topic
 model, signals, the example user topics in [demo/user_topics.yaml](demo/user_topics.yaml), topic
-labels, interpretations and the daily briefings of two weeks (the week the invented exchange
+labels, the interpretations of the detected and the user topics' shifts and the daily briefings of two weeks (the week the invented exchange
 collapses and the last week of the corpus). It takes about a minute after the image is
 built; the API and the UI are then served on port 8000 (`DEMO_PORT` changes it). The same
 command runs against any database without Docker: `uv run narrative-drift demo`.
@@ -238,6 +238,7 @@ uv run narrative-drift signals list --type drift --type volume
 uv run narrative-drift user-topics run      # match and detect the shifts of user topics
 uv run narrative-drift label                # optional: LLM topic labels
 uv run narrative-drift interpret            # optional: LLM explanation of each signal
+uv run narrative-drift interpret --user-topics  # optional: the same for the shifts of user topics
 uv run narrative-drift briefing             # optional: LLM daily briefing of each day
 uv run narrative-drift llm costs            # calls, tokens and cost per provider and model
 ```
@@ -325,7 +326,17 @@ same subject framed differently (`narrative_shift`). A volume prompt asks the sa
 allows `volume_change`, more or less coverage of the usual subject. A birth gets a description of
 the new topic and a death a short retrospective, with no articles and no cause. Births within 60
 days of a run's first period are skipped, since every topic is new at the start of a run, and so
-is a drift without attributed articles; `--type` restricts the run to some signal types.
+is a drift without attributed articles; `--type` restricts the run to some signal types, and
+`--regenerate` requests the signals already interpreted again and replaces their interpretations.
+
+`interpret --user-topics` explains the volume and drift signals of user topics the same way, with
+their own prompts (`user-volume-v1`, `user-drift-v1`) and ledger purposes
+(`interpret_user_volume`, `interpret_user_drift`). A user topic has no label, so the prompt shows
+its name, description and keywords instead, and the top keywords of its matched articles in the
+compared periods, before and after the shift. Recomputing a user topic replaces its signals and
+with them their interpretations, and changing its definition deletes them, since their prompts
+showed the old definition; `interpret --user-topics` then requests them again. Creating or
+changing a user topic through the API never calls an LLM.
 
 Every interpretation is checked against its evidence. The prompt lists the keywords and asks,
 for each, which articles discuss it. *Term coverage* is the share of keywords the model cites
@@ -341,7 +352,8 @@ articles, the interpreted shifts whose onset period overlaps the past 7 days wit
 interpretation, and the titles of the day's outliers (at most 40). User topics computed in the
 run take part: they compete with the detected topics for the most active places by their matched
 articles of the day, marked as followed by the user, and their shifts in the window are listed
-with their gained and lost keywords, since they are not interpreted. From 3 shifts on, the model
+with their interpretation, or with their gained and lost keywords while they are not
+interpreted. From 3 shifts on, the model
 is asked to synthesise them rather than list them. Every input carries a reference such as `[T1]`,
 `[S2]` or `[O3]`, and the reply names the references it mentions. A reference that was not in the
 prompt is dropped and counted, and a briefing that names an unknown input, or none at all, is
@@ -419,7 +431,8 @@ settings it was started with, or replaced by a new run.
 
 `--label`, `--interpret` and `--briefing` then run the LLM steps with `--provider` and
 `--model`, as the commands of the same names do. Labels and interpretations are requested for
-what the run is still missing, which after an earlier update are the new topics and shifts.
+what the run is still missing, which after an earlier update are the new topics and shifts;
+`--interpret` covers the shifts of user topics too, which a recomputed user topic needs again.
 Briefings are written for the days after the run's last briefing, or for the new days when the
 run has none, so days an interrupted update missed are caught up. `--limit N` caps each step
 at N requests.
@@ -565,8 +578,8 @@ has no authentication; keep it on a trusted network.
 | `GET /user-topics/{topic_id}`, `DELETE /user-topics/{topic_id}` | a user topic's definition, or delete it with its results |
 | `GET /runs/{run}/user-topics/{topic_id}` | a user topic's results in the run, with its matched articles, mean distance to the seed and keywords at every checkpoint; `keywords` |
 | `GET /runs/{run}/user-topics/{topic_id}/articles` | its matched articles with their distance to the seed and whether they contain a keyword; `order`, `limit`, `offset` |
-| `GET /user-topic-shifts` | volume and drift signals of user topics; `run`, `user_topic_id`, `type`, `since`, `until`, `order`, `limit`, `offset` |
-| `GET /user-topic-shifts/{signal_id}` | a user topic's signal with its figures, keyword changes and attributed articles |
+| `GET /user-topic-shifts` | volume and drift signals of user topics with their classification and interpretation summary; `run`, `user_topic_id`, `type`, `since`, `until`, `order`, `limit`, `offset` |
+| `GET /user-topic-shifts/{signal_id}` | a user topic's signal with its figures, keyword changes, attributed articles, interpretation, grounding score and LLM call |
 
 Lists are paged with `limit` (default 50, at most 200) and `offset` and answer with `items`,
 `total`, `limit` and `offset`. Dates are `YYYY-MM-DD`, inclusive and in UTC. An unknown run,
@@ -605,7 +618,8 @@ badge wherever they appear next to detected topics:
   the keyword history. User topics are listed above the detected topics, and the source filter
   shows one kind only. A user topic's page shows its definition, matched articles per period
   with its shifts marked, its current keywords, its shifts and its matched articles; a shift of a
-  user topic shows its figures, keyword changes and articles.
+  user topic shows its interpretation like a detected topic's shift, with its figures, keyword
+  changes and articles.
 - **Your topics**: the topic management. Create a topic from a name, keywords and a
   description, edit or delete it, and see its matched articles and shifts in the run; the
   largest detected topics are offered as suggestions that prefill the form.

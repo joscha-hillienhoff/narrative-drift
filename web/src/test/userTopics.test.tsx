@@ -283,6 +283,25 @@ describe("user shift detail", () => {
     expect(
       screen.getByRole("link", { name: /Example Labs pairs recycled panels/ }),
     ).toHaveAttribute("href", "/runs/default/articles/501");
+    expect(screen.getByText(/^No interpretation for this shift yet\./)).toBeInTheDocument();
+    expect(screen.getAllByText("No description for this side of the shift.")).toHaveLength(2);
+    expect(screen.queryByText("Model assessment")).not.toBeInTheDocument();
+  });
+
+  it("shows the interpretation of a shift of your topic like that of a detected topic", async () => {
+    mockApi({ ...base, "/user-topic-shifts/21": fixtures.interpretedUserShiftDetail });
+    renderAt("/runs/default/shifts/user/21");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Grid storage" })).toBeVisible();
+    expect(
+      screen.getAllByText("More articles on pairing recycled panels with storage.").length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Articles followed grid storage pilots.")).toBeInTheDocument();
+    expect(screen.getByText("Model assessment")).toBeInTheDocument();
+    expect(
+      screen.getByText("The usual storage pilots, covered more often [Article 1]."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No interpretation/)).not.toBeInTheDocument();
   });
 });
 
@@ -312,12 +331,28 @@ describe("timeline with your topics", () => {
     ]);
     expect(links[1]).toHaveTextContent("Your topic");
     expect(links[1]).toHaveTextContent("Grid storage");
+    expect(links[1]).toHaveTextContent("Not interpreted yet");
 
     const frequency = await screen.findByRole("list", { name: "Your topics frequency" });
     await userEvent.click(within(frequency).getByRole("button", { name: /Grid storage/ }));
     expect(
       await screen.findByRole("heading", { level: 1, name: "Grid storage" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows the interpretation of a shift of your topic on its card", async () => {
+    mockApi({
+      ...timelineRoutes,
+      ...detailRoutes,
+      [userShifts]: fixtures.page([fixtures.interpretedUserShift]),
+    });
+    renderAt("/runs/default/timeline");
+
+    const cards = await screen.findByRole("list", { name: "Shift cards" });
+    const card = within(cards).getAllByRole("link")[1];
+    expect(card).toHaveTextContent("More articles on pairing recycled panels with storage.");
+    expect(card).toHaveTextContent("Volume change");
+    expect(card).not.toHaveTextContent("Not interpreted");
   });
 
   it("narrows the timeline to one of your topics", async () => {

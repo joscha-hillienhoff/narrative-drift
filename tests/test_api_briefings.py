@@ -70,7 +70,7 @@ def test_a_briefing_carries_its_inputs_and_call(
         assert outlier.cited == (outlier.rank == 1)
     assert (detail.llm_call.purpose, detail.llm_call.prompt_version) == (
         "daily_briefing",
-        "briefing-v1",
+        "briefing-v2",
     )
 
     _get(client, f"/runs/{RUN}/briefings/2023-01-02", 404)

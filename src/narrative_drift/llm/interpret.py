@@ -19,7 +19,15 @@ Births within `birth_buffer_days` of the run's first period are skipped: at the 
 every topic is new, whether or not its story is. A drift without attributed articles is skipped
 too: there is nothing to interpret or to check the reply against.
 
-Each signal is interpreted once; running again requests only the signals still missing.
+The volume and drift signals of user topics are interpreted the same way, with their own
+prompts: a user topic has no label, so its name, description and keywords stand in for it, and
+the top keywords of its articles in the compared periods show what it covered before and after.
+Their interpretations are stored apart and deleted with their signal, so recomputing or changing
+a user topic drops them.
+
+Each signal is interpreted once; running again requests only the signals still missing, unless
+the interpretations are regenerated, which replaces each stored one once its new reply is
+stored.
 """
 
 import logging
@@ -142,6 +150,52 @@ def _request(
     )
 
 
+def _user_request(
+    conn: sa.Connection, signal: store.PendingUserSignal, config: InterpretConfig
+) -> _Request | None:
+    """The prompt for a user topic's signal, or None when the signal is not interpreted."""
+    keywords = store.keyword_lists(conn, signal.id, user=True)
+    articles = store.attributed_articles(conn, signal.id, config.article_chars, user=True)
+    if signal.signal_type == DRIFT and not articles:
+        return None
+    topic = store.user_topic_context(conn, signal.user_topic_id)
+    reference = signal.reference_checkpoint_id
+    before = (
+        []
+        if reference is None
+        else store.user_topic_keywords(
+            conn, signal.user_topic_id, reference, config.prompt_keywords
+        )
+    )
+    after = store.user_topic_keywords(
+        conn, signal.user_topic_id, signal.checkpoint_id, config.prompt_keywords
+    )
+    terms = keywords.terms()
+    ranks = {a.rank for a in articles}
+    if signal.signal_type == VOLUME:
+        return _Request(
+            prompts.USER_VOLUME_VERSION,
+            prompts.user_volume_prompt(
+                topic,
+                signal.details["direction"],
+                before,
+                after,
+                keywords,
+                _prompt_articles(articles),
+            ),
+            partial(prompts.parse_volume, terms=terms, ranks=ranks),
+            terms,
+            articles,
+        )
+    return _Request(
+        prompts.USER_DRIFT_VERSION,
+        prompts.user_drift_prompt(topic, before, after, keywords, _prompt_articles(articles)),
+        partial(prompts.parse_drift, terms=terms, ranks=ranks),
+        terms,
+        articles,
+    )
+
+
 def _save(
     conn: sa.Connection,
     parsed: Interpretation,
@@ -150,15 +204,21 @@ def _save(
     signal_id: int,
     request: _Request,
     threshold: float,
+    user: bool = False,
 ) -> None:
+    if user and not store.lock_user_signal(conn, signal_id):
+        logger.info("user-topic signal %d was recomputed meanwhile; reply not stored", signal_id)
+        return
     article_ids = {a.rank: a.article_id for a in request.articles}
-    values: dict[str, Any] = {
+    texts = {
         "summary": parsed.summary,
         "before_summary": parsed.before_summary,
         "after_summary": parsed.after_summary,
         "classification": parsed.classification,
         "justification": parsed.justification,
     }
+    # Only the texts of the signal type: the interpretations of user topics have no summary.
+    values: dict[str, Any] = {name: text for name, text in texts.items() if text is not None}
     if parsed.term_claims is not None:
         grounding = assess(
             request.terms,
@@ -173,7 +233,14 @@ def _save(
             "grounding": grounding.terms,
         }
     summaries = {article_ids[rank]: text for rank, text in (parsed.article_summaries or {}).items()}
-    store.insert_interpretation(conn, signal_id, values, summaries, call_id)
+    store.insert_interpretation(conn, signal_id, values, summaries, call_id, user=user)
+
+
+def _require_run(conn: sa.Connection, run_name: str) -> None:
+    if not signal_store.run_checkpoints(conn, run_name):
+        raise LLMRunError(
+            f"run {run_name!r} has no checkpoints; run `narrative-drift topics run` first"
+        )
 
 
 def run_interpretations(
@@ -183,14 +250,13 @@ def run_interpretations(
     signal_types: Sequence[str],
     config: InterpretConfig = InterpretConfig(),
     limit: int | None = None,
+    regenerate: bool = False,
 ) -> CallReport:
-    """Request and store the missing interpretations of a run's signals of the given types."""
+    """Request and store the missing interpretations of a run's signals of the given types;
+    with `regenerate`, those already stored too."""
     with engine.connect() as conn:
-        if not signal_store.run_checkpoints(conn, run_name):
-            raise LLMRunError(
-                f"run {run_name!r} has no checkpoints; run `narrative-drift topics run` first"
-            )
-        existing, pending = store.pending_signals(conn, run_name, signal_types)
+        _require_run(conn, run_name)
+        existing, pending = store.pending_signals(conn, run_name, signal_types, regenerate)
         first = store.first_period(conn, run_name)
     report = CallReport(existing=existing)
     for signal in pending:
@@ -214,5 +280,49 @@ def run_interpretations(
             ),
             report,
             f"{signal.signal_type} of topic {signal.topic_id} at {signal.period_start}",
+        )
+    return report
+
+
+def run_user_interpretations(
+    engine: sa.Engine,
+    run_name: str,
+    provider: Provider,
+    signal_types: Sequence[str],
+    config: InterpretConfig = InterpretConfig(),
+    limit: int | None = None,
+    regenerate: bool = False,
+) -> CallReport:
+    """Request and store the missing interpretations of a run's user-topic signals of the given
+    types (`volume`, `drift`); with `regenerate`, those already stored too."""
+    with engine.connect() as conn:
+        _require_run(conn, run_name)
+        existing, pending = store.pending_user_signals(conn, run_name, signal_types, regenerate)
+    report = CallReport(existing=existing)
+    for signal in pending:
+        with engine.connect() as conn:
+            request = _user_request(conn, signal, config)
+        if request is None:
+            report.skipped += 1
+            continue
+        if limit is not None and report.called >= limit:
+            logger.info("stopped after %d requests (--limit)", limit)
+            break
+        call_and_store(
+            engine,
+            provider,
+            f"interpret_user_{signal.signal_type}",
+            request.prompt_version,
+            request.prompt,
+            request.parse,
+            partial(
+                _save,
+                signal_id=signal.id,
+                request=request,
+                threshold=config.grounding_threshold,
+                user=True,
+            ),
+            report,
+            f"{signal.signal_type} of user topic {signal.user_topic_id} at {signal.period_start}",
         )
     return report

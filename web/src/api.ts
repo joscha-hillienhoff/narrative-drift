@@ -287,6 +287,11 @@ export interface UserShiftSummary {
   checkpoint_id: number;
   period_start: string;
   last_period_start: string;
+  interpreted: boolean;
+  classification: Classification | null;
+  low_grounding: boolean | null;
+  /** The interpretation's after summary. */
+  summary: string | null;
 }
 
 export interface UserShiftDetail extends UserShiftSummary {
@@ -295,6 +300,9 @@ export interface UserShiftDetail extends UserShiftSummary {
   details: Record<string, unknown>;
   keywords: ShiftKeyword[];
   articles: ShiftArticle[];
+  /** Its `summary` is always null. */
+  interpretation: Interpretation | null;
+  llm_call: LLMCall | null;
 }
 
 /** A shift of a detected topic or of a user topic, as lists show them side by side. */

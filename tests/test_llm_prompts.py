@@ -111,6 +111,37 @@ def test_volume_allows_a_plain_volume_change() -> None:
     assert parsed.before_summary == "Bakeries." and parsed.after_summary == "More bakeries."
 
 
+BAKERY = prompts.UserTopicContext("Bakery news", "", ["bread", "oven"])
+
+
+def test_user_drift_prompt_shows_the_definition_and_keywords_before_and_after() -> None:
+    prompt = prompts.user_drift_prompt(
+        BAKERY, ["bread", "crust"], ["rocket", "bread"], KEYWORDS, ARTICLES
+    )
+    assert "a topic that a user follows" in prompt
+    assert "Topic followed by the user: Bakery news\nIts description: (none)\n" in prompt
+    assert "The user defined it by the keywords bread, oven." in prompt
+    assert "Top keywords of its articles before the shift: bread, crust\n" in prompt
+    assert "Top keywords of its articles after the shift: rocket, bread\n" in prompt
+    assert "Keywords that entered the topic: rocket\n" in prompt
+    assert "[Article 1] Invented rocket story\nrocket launch orbit" in prompt
+    # The reply has the fields of a detected topic's drift and is parsed the same way.
+    assert prompt.endswith(prompts.drift_prompt("x", KEYWORDS, ARTICLES).split("\n\n")[-1])
+    parsed = prompts.parse_drift(_drift_reply(), KEYWORDS.terms(), {1, 2})
+    assert parsed.term_claims == {("rocket", 1)}
+
+
+def test_user_volume_prompt_compares_with_the_previous_period() -> None:
+    described = prompts.UserTopicContext("Bakery news", "Invented bakeries.", ["bread"])
+    prompt = prompts.user_volume_prompt(described, "decrease", ["bread"], [], KEYWORDS, [])
+    assert "A topic that a user follows received less coverage than usual" in prompt
+    assert "Its description: Invented bakeries.\n" in prompt
+    assert "Top keywords of its articles in the previous period: bread\n" in prompt
+    assert "Top keywords of its articles in this period: (none)\n" in prompt
+    assert "most central first:\n(no articles)" in prompt
+    assert '"volume_change"' in prompt and '"period_summary"' in prompt
+
+
 def test_birth_prompt_and_reply() -> None:
     prompt = prompts.birth_prompt(["rocket", "orbit"], ARTICLES)
     assert "Keywords of the new topic: rocket, orbit" in prompt
@@ -239,8 +270,29 @@ def test_briefing_prompt_marks_user_topics_and_their_uninterpreted_shifts() -> N
         "lost: flour."
     ) in prompt
     assert "period starting 2024-04-15: drift, not interpreted. No keyword changes." in prompt
-    assert "Shifts of topics followed by the user were not interpreted." in prompt
+    assert "Shifts of topics followed by the user that were not interpreted come with" in prompt
     assert briefing.references() == {"T1", "T2", "T3", "S1", "S2", "S3", "O1"}
+
+
+def test_briefing_prompt_uses_the_interpretation_of_a_user_topics_shift() -> None:
+    interpreted = prompts.BriefingShift(
+        2,
+        "Bakery news",
+        "drift",
+        date(2024, 4, 15),
+        classification="content_shift",
+        before="Bread.",
+        after="Rockets.",
+        user=True,
+        gained=["rocket"],
+    )
+    prompt = prompts.briefing_prompt(_briefing_input([interpreted]), synthesis_threshold=3)
+    assert (
+        "- [S2] Bakery news (followed by the user), period starting 2024-04-15: drift, classified "
+        "as a content shift (a new event or subject). Before: Bread. After: Rockets."
+    ) in prompt
+    assert "not interpreted" not in prompt
+    assert "keyword changes only" not in prompt
 
 
 def test_briefing_prompt_adapts_to_few_or_no_shifts_and_outliers() -> None:

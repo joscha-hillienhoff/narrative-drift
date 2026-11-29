@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, distinct_on
 
 from narrative_drift import __version__
-from narrative_drift.api import schemas, user_topics
+from narrative_drift.api import calls, schemas, user_topics
 from narrative_drift.ingest import canonical_url
 from narrative_drift.llm import briefing_store, ledger
 from narrative_drift.llm.store import interpretation_articles, interpretations, topic_labels
@@ -39,22 +39,6 @@ _KEYWORD_ORDER = sa.case(
 
 def _count(conn: sa.Connection, table: sa.TableClause) -> int:
     return conn.execute(sa.select(sa.func.count()).select_from(table)).scalar_one()
-
-
-def _llm_call(conn: sa.Connection, call_id: int) -> schemas.LLMCall:
-    call = conn.execute(sa.select(ledger.llm_calls).where(ledger.llm_calls.c.id == call_id)).one()
-    return schemas.LLMCall(
-        id=call.id,
-        provider=call.provider,
-        model=call.model,
-        prompt_version=call.prompt_version,
-        purpose=call.purpose,
-        input_tokens=call.input_tokens,
-        output_tokens=call.output_tokens,
-        cost_usd=None if call.cost_usd is None else float(call.cost_usd),
-        latency_ms=call.latency_ms,
-        cache_hit=call.cache_hit,
-    )
 
 
 # --- system and runs -------------------------------------------------------------------------
@@ -635,31 +619,7 @@ def shift(conn: sa.Connection, signal_id: int) -> schemas.ShiftDetail | None:
         .order_by(a.rank)
     ).all()
 
-    i = interpretations.c
-    interpretation = None
-    llm_call = None
-    stored = conn.execute(
-        sa.select(
-            i.summary,
-            i.before_summary,
-            i.after_summary,
-            i.classification,
-            i.justification,
-            i.term_coverage,
-            i.coverage_disagreements,
-            i.low_grounding,
-            i.grounding,
-            i.llm_call_id,
-            sa.column("created_at", sa.DateTime(timezone=True)),
-        )
-        .select_from(interpretations)
-        .where(i.signal_id == signal_id)
-    ).one_or_none()
-    if stored is not None:
-        interpretation = schemas.Interpretation(
-            **{name: getattr(stored, name) for name in schemas.Interpretation.model_fields}
-        )
-        llm_call = _llm_call(conn, stored.llm_call_id)
+    interpretation, call = calls.interpretation(conn, interpretations, signal_id)
     return schemas.ShiftDetail(
         **_shift_summary(row, label),
         reference_checkpoint_id=row.reference_checkpoint_id,
@@ -682,7 +642,7 @@ def shift(conn: sa.Connection, signal_id: int) -> schemas.ShiftDetail | None:
             for article in attributed
         ],
         interpretation=interpretation,
-        llm_call=llm_call,
+        llm_call=call,
     )
 
 
@@ -1113,5 +1073,5 @@ def briefing(conn: sa.Connection, run: str, day: date) -> schemas.BriefingDetail
             )
             for item in outlier_items
         ],
-        llm_call=_llm_call(conn, row.llm_call_id),
+        llm_call=calls.llm_call(conn, row.llm_call_id),
     )

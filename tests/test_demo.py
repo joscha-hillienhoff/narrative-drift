@@ -45,6 +45,7 @@ def test_demo_runs_offline_and_finds_the_injected_events(
     # Every prompt of the demo has a recorded reply.
     assert "labels: 134 stored, 0 failed" in caplog.text
     assert "interpretations: 96 stored, 0 failed" in caplog.text
+    assert "user-topic interpretations: 16 stored, 0 failed" in caplog.text
     assert "briefings 2024-11-18 to 2024-11-24: 7 stored, 0 failed" in caplog.text
     assert "briefings 2025-03-24 to 2025-03-30: 7 stored, 0 failed" in caplog.text
     with engine.connect() as conn:
@@ -64,6 +65,8 @@ def test_demo_runs_offline_and_finds_the_injected_events(
     assert "briefings 2025-03-24 to 2025-03-30: 0 stored, 0 failed" in caplog.text
     assert "user topics: 0 added, 2 computed" in caplog.text
     assert _user_shifts(engine) == user_shifts
+    # Recomputing the user topics dropped their interpretations, requested again from replay.
+    assert "user-topic interpretations: 16 stored, 0 failed" in caplog.text
 
     # The daily update continues the demo run from its saved state; the corpus has no later days.
     monkeypatch.setenv("NARRATIVE_DRIFT_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
@@ -74,6 +77,7 @@ def test_demo_runs_offline_and_finds_the_injected_events(
     assert "topics: 0 new periods" in caplog.text
     assert "user topics: 0 recomputed" in caplog.text
     assert "label: 0 stored, 0 failed, 134 already present" in caplog.text
+    assert "interpret user topics: 0 stored, 0 failed, 16 already present" in caplog.text
     assert "briefing: 0 stored, 0 failed, 0 already present" in caplog.text
     assert f"run {RUN_NAME!r} is processed up to 2025-03-30" in caplog.text
 

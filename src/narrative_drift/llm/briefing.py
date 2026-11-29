@@ -9,7 +9,8 @@ The briefing of a day is built from three inputs, all read from the run:
 - the shifts whose onset period overlaps the trailing window of `window_days` days ending on
   the day: those of detected topics with their interpretation (before and after for a drift or
   volume signal, the summary for a birth or death), leaving out signals without one, and those
-  of user topics, which are not interpreted, with their gained and lost keywords;
+  of user topics, with their interpretation if there is one and else with their gained and lost
+  keywords;
 - the day's outlier articles, the articles the topic model assigned to no topic.
 
 The articles of a day are those the checkpoint whose period contains the day processed, so a
@@ -166,7 +167,10 @@ def _request(
                     user_names[s.user_topic_id],
                     s.signal_type,
                     s.period_start,
+                    classification=s.classification,
                     direction=direction,
+                    before=s.before_summary,
+                    after=s.after_summary,
                     user=True,
                     gained=s.gained,
                     lost=s.lost,

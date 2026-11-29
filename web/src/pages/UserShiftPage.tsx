@@ -1,13 +1,23 @@
 import { Link, Navigate, useParams } from "react-router";
 
 import type { UserShiftDetail } from "../api";
-import { BackButton, Band, Card, SignalBadge, Stat, UserTopicBadge } from "../components/Bits";
+import {
+  BackButton,
+  Band,
+  Card,
+  ClassificationBadge,
+  SignalBadge,
+  Stat,
+  UserTopicBadge,
+} from "../components/Bits";
+import { NO_INTERPRETATION } from "../components/ShiftCards";
 import { Async, Empty } from "../components/States";
 import { count, date, dateTime, decimal } from "../format";
 import { href } from "../routes";
 import { keyFigures } from "../shifts";
 import { useApi } from "../useApi";
 import { KeywordChanges } from "./ShiftAnalyticsPage";
+import { InterpretationCards } from "./ShiftPage";
 
 function Shift({ shift }: { shift: UserShiftDetail }) {
   const topicHref = href.userTopic(shift.run, shift.user_topic_id);
@@ -25,6 +35,7 @@ function Shift({ shift }: { shift: UserShiftDetail }) {
             <p className="eyebrow eyebrow-accent">Shift of your topic</p>
             <UserTopicBadge />
             <SignalBadge type={shift.signal_type} />
+            <ClassificationBadge value={shift.classification} />
           </div>
           <h1 className="display">
             <Link to={topicHref} className="title-link">
@@ -37,13 +48,14 @@ function Shift({ shift }: { shift: UserShiftDetail }) {
               ` to ${date(shift.last_period_start, "long")}`}
           </p>
           <p className="lead">
-            Detected from the articles matched to your topic, with a score of {decimal(shift.score)}
-            . Shifts of user topics are not interpreted by a model: the keyword changes and the
-            articles below show what moved.
+            {shift.summary ??
+              `${NO_INTERPRETATION} Detected from the articles matched to your topic, with a score of ${decimal(shift.score)}: the keyword changes and the articles below show what moved.`}
           </p>
         </div>
       </Band>
       <div className="page stack">
+        <InterpretationCards interpretation={shift.interpretation} />
+
         <Card eyebrow="Key figures" title="What the detection is based on">
           <dl className="grid-stats">
             {keyFigures(shift).map((figure) => (

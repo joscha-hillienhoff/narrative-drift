@@ -520,6 +520,10 @@ class UserShiftSummary(BaseModel):
     checkpoint_id: int
     period_start: datetime = Field(description="Start of the onset period.")
     last_period_start: datetime = Field(description="Start of the latest period of the episode.")
+    interpreted: bool
+    classification: Classification | None
+    low_grounding: bool | None
+    summary: str | None = Field(description="The interpretation's after summary.")
 
 
 class UserShiftDetail(UserShiftSummary):
@@ -530,6 +534,8 @@ class UserShiftDetail(UserShiftSummary):
     articles: list[ShiftArticle] = Field(
         description="Matched articles of the signal's window that explain it best."
     )
+    interpretation: Interpretation | None = Field(description="Its `summary` is always null.")
+    llm_call: LLMCall | None = Field(description="Ledger row of the interpretation.")
 
 
 # --- daily briefings -------------------------------------------------------------------------
